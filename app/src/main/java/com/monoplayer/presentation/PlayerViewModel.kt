@@ -21,6 +21,7 @@ import com.monoplayer.data.FoundLyrics
 import com.monoplayer.data.LibraryStore
 import com.monoplayer.data.LyricsCache
 import com.monoplayer.data.OnlineLibrary
+import com.monoplayer.data.Updater
 import com.monoplayer.domain.LyricLine
 import com.monoplayer.domain.TextTools
 import com.monoplayer.domain.Track
@@ -61,7 +62,8 @@ data class PlayerState(
     val onlineSearch: Boolean = true,
     /** +1 переход вперёд, -1 назад: направление анимации обложки. */
     val direction: Int = 1,
-    val message: String? = null
+    val message: String? = null,
+    val update: UpdateState? = null
 ) {
     val currentTrack: Track? get() = tracks.firstOrNull { it.id == currentId }
 }
@@ -73,6 +75,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private val artwork = ArtworkStore(application)
     private val lyricsCache = LyricsCache(application)
     private val online = OnlineLibrary()
+    private val updater = Updater(application)
 
     private val _state = MutableStateFlow(PlayerState(onlineSearch = store.onlineSearch))
     val state: StateFlow<PlayerState> = _state.asStateFlow()
@@ -110,6 +113,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             connect()
             findCovers()
         }
+        checkForUpdate()
     }
 
     private fun connect() {
@@ -143,7 +147,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 currentId = id,
                 isPlaying = player.playWhenReady && player.playbackState != Player.STATE_ENDED &&
                     player.playbackState != Player.STATE_IDLE,
-                durationMs = player.duration.takeIf { it > 0L } ?: 0L,
+                durationMs = durationOf(player, old.tracks.firstOrNull { it.id == id }),
                 shuffleEnabled = player.shuffleModeEnabled,
                 repeatMode = player.repeatMode,
                 direction = if (changed && from >= 0 && to >= 0) (if (to > from) 1 else -1) else old.direction
@@ -159,10 +163,69 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private fun trackPosition() {
         viewModelScope.launch {
             while (isActive) {
-                controller?.let { _position.value = it.currentPosition.coerceAtLeast(0L) }
+                controller?.let { player ->
+                    _position.value = player.currentPosition.coerceAtLeast(0L)
+                    // Длительность может стать известна позже и без отдельного события.
+                    val duration = durationOf(player, _state.value.currentTrack)
+                    if (duration != _state.value.durationMs) _state.update { it.copy(durationMs = duration) }
+                }
                 delay(if (_state.value.isPlaying) 200L else 600L)
             }
         }
+    }
+
+    /** Если плеер не смог определить длительность, берём прочитанную из файла. */
+    private fun durationOf(player: Player, track: Track?): Long =
+        player.duration.takeIf { it > 0L } ?: track?.durationMs?.takeIf { it > 0L } ?: 0L
+
+    // --- Обновления ---
+
+    fun checkForUpdate(manual: Boolean = false) {
+        if (_state.value.update?.progress != null) return
+        viewModelScope.launch {
+            try {
+                val release = updater.check()
+                if (release != null) {
+                    _state.update { it.copy(update = UpdateState(release)) }
+                } else if (manual) {
+                    showMessage("Установлена последняя версия")
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                if (manual) showMessage("Не удалось проверить обновления")
+            }
+        }
+    }
+
+    private fun setUpdate(change: (UpdateState) -> UpdateState) {
+        _state.update { it.copy(update = it.update?.let(change)) }
+    }
+
+    fun installUpdate() {
+        val update = _state.value.update ?: return
+        if (update.progress != null) return
+        if (!updater.canInstall()) {
+            showMessage("Разреши установку и нажми кнопку ещё раз")
+            updater.askPermission()
+            return
+        }
+        setUpdate { it.copy(progress = 0f, failed = false) }
+        viewModelScope.launch {
+            try {
+                val apk = updater.download(update.release) { value -> setUpdate { it.copy(progress = value) } }
+                setUpdate { it.copy(progress = null) }
+                updater.install(apk)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                setUpdate { it.copy(progress = null, failed = true) }
+            }
+        }
+    }
+
+    fun postponeUpdate() {
+        _state.update { it.copy(update = null) }
     }
 
     // --- Библиотека ---

@@ -16,8 +16,30 @@ android {
         applicationId = "com.monoplayer"
         minSdk = 26
         targetSdk = 36
-        versionCode = 3
-        versionName = "1.2.0"
+        // Номер версии задаёт сборка на сервере, чтобы приложение видело обновления.
+        versionCode = System.getenv("VERSION_CODE")?.toInt() ?: 3
+        versionName = "1.3." + (System.getenv("VERSION_CODE") ?: "0")
+        buildConfigField(
+            "String", "UPDATE_URL",
+            "\"" + (System.getenv("UPDATE_URL")
+                ?: "https://api.github.com/repos/DonaldHelpers/-_-/releases/latest") + "\""
+        )
+    }
+
+    // Постоянный ключ: без него Android не ставит обновление поверх старой версии.
+    val keyFile = System.getenv("SIGNING_KEY_FILE")
+    if (keyFile != null) {
+        signingConfigs {
+            create("updates") {
+                storeFile = file(keyFile)
+                storePassword = "monoplayer"
+                keyAlias = "monoplayer"
+                keyPassword = "monoplayer"
+            }
+        }
+        buildTypes {
+            getByName("release") { signingConfig = signingConfigs.getByName("updates") }
+        }
     }
 
     buildFeatures {

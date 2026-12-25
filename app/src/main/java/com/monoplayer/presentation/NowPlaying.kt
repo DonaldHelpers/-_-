@@ -14,6 +14,7 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
@@ -57,7 +58,6 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -66,6 +66,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -75,6 +76,13 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -427,25 +435,64 @@ private fun FavoriteButton(track: Track, onClick: () -> Unit) {
 @Composable
 private fun SeekBar(position: StateFlow<Long>, durationMs: Long, onSeek: (Long) -> Unit) {
     val positionMs by position.collectAsStateWithLifecycle()
+    // Доля под пальцем, пока пользователь тянет ползунок.
     var dragging by remember { mutableStateOf<Float?>(null) }
-    val end = durationMs.coerceAtLeast(1L).toFloat()
-    val value = dragging ?: positionMs.toFloat().coerceIn(0f, end)
+    val duration by rememberUpdatedState(durationMs)
+    val seek by rememberUpdatedState(onSeek)
+    val fraction = dragging
+        ?: if (durationMs > 0) (positionMs.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
+    val elapsed = dragging?.let { (it * durationMs).toLong() } ?: positionMs
+    val active = MaterialTheme.colorScheme.primary
+    val track = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.18f)
+    val thumb by animateFloatAsState(if (dragging != null) 11f else 7f, label = "thumb")
 
-    Slider(
-        value = value,
-        onValueChange = { dragging = it },
-        onValueChangeFinished = {
-            dragging?.let { onSeek(it.toLong()) }
-            dragging = null
-        },
-        valueRange = 0f..end,
-        enabled = durationMs > 0
-    )
+    fun seekToFraction(value: Float) {
+        if (duration > 0) seek((value * duration).toLong())
+    }
+
+    Canvas(
+        Modifier
+            .fillMaxWidth()
+            .height(36.dp)
+            .semantics {
+                contentDescription = "Перемотка"
+                progressBarRangeInfo = ProgressBarRangeInfo(fraction, 0f..1f)
+                setProgress {
+                    seekToFraction(it.coerceIn(0f, 1f))
+                    true
+                }
+            }
+            .pointerInput(Unit) {
+                detectTapGestures { seekToFraction((it.x / size.width).coerceIn(0f, 1f)) }
+            }
+            .pointerInput(Unit) {
+                detectHorizontalDragGestures(
+                    onDragStart = { dragging = (it.x / size.width).coerceIn(0f, 1f) },
+                    onDragEnd = {
+                        dragging?.let(::seekToFraction)
+                        dragging = null
+                    },
+                    onDragCancel = { dragging = null }
+                ) { change, _ -> dragging = (change.position.x / size.width).coerceIn(0f, 1f) }
+            }
+    ) {
+        val y = size.height / 2
+        val x = size.width * fraction
+        val stroke = 6.dp.toPx()
+        drawLine(track, Offset(0f, y), Offset(size.width, y), stroke, StrokeCap.Round)
+        drawLine(active, Offset(0f, y), Offset(x, y), stroke, StrokeCap.Round)
+        drawCircle(active, thumb.dp.toPx(), Offset(x, y))
+    }
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-        val style = MaterialTheme.typography.labelMedium
+        val style = MaterialTheme.typography.labelLarge
         val color = MaterialTheme.colorScheme.onSurfaceVariant
-        Text(formatTime(value.toLong()), style = style, color = color)
-        Text(formatTime(durationMs), style = style, color = color)
+        // Слева сколько прошло, справа сколько осталось.
+        Text(formatTime(elapsed), style = style, color = color)
+        Text(
+            if (durationMs > 0) "-" + formatTime(durationMs - elapsed) else "--:--",
+            style = style,
+            color = color
+        )
     }
 }
 

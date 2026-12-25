@@ -183,6 +183,13 @@ private fun Library(
                         onClick = { viewModel.setOnlineSearch(!state.onlineSearch) }
                     )
                     DropdownMenuItem(
+                        text = { Text("Проверить обновления") },
+                        onClick = {
+                            menu = false
+                            viewModel.checkForUpdate(manual = true)
+                        }
+                    )
+                    DropdownMenuItem(
                         text = { Text("Найти обложки заново") },
                         onClick = {
                             menu = false
@@ -192,6 +199,8 @@ private fun Library(
                 }
             }
         }
+
+        UpdateBanner(state.update, viewModel::installUpdate, viewModel::postponeUpdate)
 
         if (state.tracks.isEmpty()) {
             EmptyLibrary(onAdd)

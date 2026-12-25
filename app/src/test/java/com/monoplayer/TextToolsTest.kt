@@ -1,6 +1,7 @@
 package com.monoplayer
 
 import com.monoplayer.domain.LyricLine
+import com.monoplayer.domain.Release
 import com.monoplayer.domain.TextTools
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -56,6 +57,14 @@ class TextToolsTest {
         assertEquals(10_000, lines.first().timeMs)
         assertTrue(lines.zipWithNext().all { it.first.timeMs < it.second.timeMs })
         assertTrue(lines.last().timeMs < 95_000)
+    }
+
+    @Test
+    fun offersOnlyNewerRelease() {
+        assertEquals(12, Release.newer("v12", "u", "", 11)?.version)
+        assertEquals(null, Release.newer("v11", "u", "", 11))
+        assertEquals(null, Release.newer("v12", null, "", 11))
+        assertEquals(null, Release.newer("latest", "u", "", 1))
     }
 
     @Test
