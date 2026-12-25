@@ -38,6 +38,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import java.io.IOException
 
 sealed interface LyricsState {
     data object Loading : LyricsState
@@ -98,7 +99,13 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     init {
         viewModelScope.launch {
-            val saved = withContext(Dispatchers.IO) { store.load() }
+            val saved = withContext(Dispatchers.IO) { store.load() }.map {
+                it.copy(
+                    title = TextTools.fixEncoding(it.title),
+                    artist = TextTools.fixEncoding(it.artist),
+                    album = it.album?.let(TextTools::fixEncoding)
+                )
+            }
             _state.update { it.copy(tracks = saved) }
             connect()
             findCovers()
@@ -200,6 +207,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         return try {
             retriever.setDataSource(app, uri)
             fun tag(key: Int) = retriever.extractMetadata(key)?.trim()?.takeIf { it.isNotEmpty() }
+                ?.let(TextTools::fixEncoding)
             val taggedTitle = tag(MediaMetadataRetriever.METADATA_KEY_TITLE)
             val cover = retriever.embeddedPicture?.let { artwork.save(id, it) }
             Track(
@@ -264,7 +272,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             coverLock.withLock {
                 while (_state.value.onlineSearch) {
                     val missing = _state.value.tracks.filter {
-                        it.artworkUrl == null && it.hasArtist && it.id !in coversTried
+                        it.artworkUrl == null && it.id !in coversTried
                     }
                     // Сначала обложка играющего трека.
                     val track = missing.firstOrNull { it.id == _state.value.currentId }
@@ -276,6 +284,9 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                         }
                     } catch (error: CancellationException) {
                         throw error
+                    } catch (_: IOException) {
+                        showMessage("Обложки не загружаются: проверь интернет или VPN")
+                        null
                     } catch (_: Exception) {
                         null
                     } ?: continue
@@ -284,6 +295,27 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                     refreshInQueue(track.id)
                 }
             }
+        }
+    }
+
+    fun findCoversAgain() {
+        if (!_state.value.onlineSearch) return showMessage("Сначала включи поиск в сети")
+        coversTried.clear()
+        showMessage("Ищем обложки…")
+        findCovers()
+    }
+
+    /** Обложка, выбранная пользователем из своих картинок. */
+    fun setCover(id: String, image: Uri) {
+        viewModelScope.launch {
+            val saved = withContext(Dispatchers.IO) {
+                runCatching {
+                    app.contentResolver.openInputStream(image)?.use { artwork.save(id, it.readBytes()) }
+                }.getOrNull()
+            } ?: return@launch showMessage("Не удалось открыть картинку")
+            // Метка в адресе заставляет перечитать картинку вместо кэшированной.
+            updateTrack(id) { it.copy(artworkUrl = "${saved.url}?v=${System.currentTimeMillis()}", accent = saved.accent) }
+            refreshInQueue(id)
         }
     }
 

@@ -53,6 +53,7 @@ import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -132,19 +133,13 @@ fun NowPlaying(state: PlayerState, viewModel: PlayerViewModel, onClose: () -> Un
                 textAlign = TextAlign.Center,
                 modifier = Modifier.weight(1f)
             )
-            IconButton(onClick = { showLyrics = !showLyrics }) {
-                Icon(
-                    Icons.Rounded.Lyrics,
-                    if (showLyrics) "Показать обложку" else "Показать текст",
-                    tint = if (showLyrics) MaterialTheme.colorScheme.primary
-                    else MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
+            // Уравновешивает кнопку слева, чтобы заголовок был по центру.
+            Spacer(Modifier.size(48.dp))
         }
 
         Crossfade(showLyrics, Modifier.weight(1f).fillMaxWidth(), label = "page") { lyrics ->
             if (lyrics) {
-                LyricsPage(state.lyrics, track.id, viewModel)
+                LyricsPage(state.lyrics, track.id, state.durationMs, viewModel)
             } else {
                 ArtworkPage(track, state, viewModel)
             }
@@ -172,7 +167,19 @@ fun NowPlaying(state: PlayerState, viewModel: PlayerViewModel, onClose: () -> Un
 
         SeekBar(viewModel.position, state.durationMs, viewModel::seekTo)
         Controls(state, viewModel)
-        Spacer(Modifier.height(16.dp))
+        FilledTonalButton(
+            onClick = { showLyrics = !showLyrics },
+            shape = RoundedCornerShape(18.dp),
+            modifier = Modifier.fillMaxWidth().padding(top = 16.dp, bottom = 12.dp).height(60.dp)
+        ) {
+            Icon(Icons.Rounded.Lyrics, null)
+            Spacer(Modifier.size(10.dp))
+            Text(
+                if (showLyrics) "Показать обложку" else "Текст песни",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold
+            )
+        }
     }
 }
 
@@ -229,7 +236,7 @@ private fun ArtworkPage(track: Track, state: PlayerState, viewModel: PlayerViewM
 }
 
 @Composable
-private fun LyricsPage(lyrics: LyricsState, trackId: String, viewModel: PlayerViewModel) {
+private fun LyricsPage(lyrics: LyricsState, trackId: String, durationMs: Long, viewModel: PlayerViewModel) {
     AnimatedContent(
         targetState = lyrics,
         transitionSpec = { fadeIn(tween(350)) togetherWith fadeOut(tween(200)) },
@@ -237,15 +244,30 @@ private fun LyricsPage(lyrics: LyricsState, trackId: String, viewModel: PlayerVi
         modifier = Modifier.fillMaxSize()
     ) { current ->
         when (current) {
-            is LyricsState.Synced -> SyncedLyrics(current.lines, trackId, viewModel)
-            is LyricsState.Plain -> Text(
-                current.text,
-                style = MaterialTheme.typography.titleLarge,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .verticalScroll(rememberScrollState())
-                    .padding(vertical = 16.dp)
-            )
+            is LyricsState.Synced -> SyncedLyrics(current.lines, trackId, viewModel, countIn = true)
+            is LyricsState.Plain -> {
+                val lines = remember(current.text, durationMs) {
+                    TextTools.estimateLines(current.text, durationMs)
+                }
+                if (lines.isEmpty()) {
+                    Text(
+                        current.text,
+                        style = MaterialTheme.typography.titleLarge,
+                        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())
+                    )
+                } else {
+                    Column(Modifier.fillMaxSize()) {
+                        Text(
+                            "Тайминги примерные",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Box(Modifier.weight(1f)) {
+                            SyncedLyrics(lines, trackId, viewModel, countIn = false)
+                        }
+                    }
+                }
+            }
             else -> Column(
                 Modifier.fillMaxSize(),
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -275,7 +297,7 @@ private fun LyricsPage(lyrics: LyricsState, trackId: String, viewModel: PlayerVi
 }
 
 @Composable
-private fun SyncedLyrics(lines: List<LyricLine>, trackId: String, viewModel: PlayerViewModel) {
+private fun SyncedLyrics(lines: List<LyricLine>, trackId: String, viewModel: PlayerViewModel, countIn: Boolean) {
     val positionMs by viewModel.position.collectAsStateWithLifecycle()
     val active = TextTools.activeLine(lines, positionMs + 150)
     val list = rememberLazyListState()
@@ -336,6 +358,37 @@ private fun SyncedLyrics(lines: List<LyricLine>, trackId: String, viewModel: Pla
                             transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0.5f)
                         }
                         .padding(vertical = 8.dp)
+                )
+            }
+        }
+        Countdown(
+            if (countIn) TextTools.countdown(lines, positionMs) else null,
+            Modifier.align(Alignment.TopCenter)
+        )
+    }
+}
+
+/** Отсчёт 3-2-1 перед первой строкой. */
+@Composable
+private fun Countdown(seconds: Int?, modifier: Modifier = Modifier) {
+    AnimatedContent(
+        targetState = seconds,
+        transitionSpec = {
+            (scaleIn(initialScale = 1.6f) + fadeIn()) togetherWith (scaleOut(targetScale = 0.5f) + fadeOut())
+        },
+        label = "countdown",
+        modifier = modifier
+    ) { value ->
+        if (value != null) {
+            Box(
+                Modifier.size(72.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    value.toString(),
+                    style = MaterialTheme.typography.displaySmall,
+                    fontWeight = FontWeight.Black,
+                    color = MaterialTheme.colorScheme.onPrimary
                 )
             }
         }

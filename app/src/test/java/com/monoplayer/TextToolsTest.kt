@@ -32,6 +32,33 @@ class TextToolsTest {
     }
 
     @Test
+    fun repairsCyrillicTagsAndJunk() {
+        val broken = String("Кино".toByteArray(charset("windows-1251")), Charsets.ISO_8859_1)
+        assertEquals("Кино", TextTools.fixEncoding(broken))
+        assertEquals("Beyoncé", TextTools.fixEncoding("Beyoncé"))
+        assertEquals("Кино" to "Группа крови", TextTools.searchNames(null, "Кино - Группа крови (muzofond.fm)"))
+        assertEquals("Queen" to "Under Pressure", TextTools.searchNames("Queen, David Bowie", "Under Pressure"))
+    }
+
+    @Test
+    fun countsDownBeforeFirstLine() {
+        val lines = listOf(LyricLine(0, ""), LyricLine(10_000, "a"))
+        assertEquals(null, TextTools.countdown(lines, 6_999))
+        assertEquals(3, TextTools.countdown(lines, 7_000))
+        assertEquals(1, TextTools.countdown(lines, 9_500))
+        assertEquals(null, TextTools.countdown(lines, 10_000))
+    }
+
+    @Test
+    fun estimatesTimings() {
+        val lines = TextTools.estimateLines("a\n\nbb\nccc", 100_000)
+        assertEquals(listOf("a", "bb", "ccc"), lines.map { it.text })
+        assertEquals(10_000, lines.first().timeMs)
+        assertTrue(lines.zipWithNext().all { it.first.timeMs < it.second.timeMs })
+        assertTrue(lines.last().timeMs < 95_000)
+    }
+
+    @Test
     fun comparesNames() {
         assertTrue(TextTools.similar("Ёлка", "елка"))
         assertTrue(TextTools.similar("Stay (feat. X)", "Stay"))
