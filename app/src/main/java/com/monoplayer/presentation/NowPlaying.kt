@@ -141,7 +141,10 @@ fun NowPlaying(state: PlayerState, viewModel: PlayerViewModel, onClose: () -> Un
             if (lyrics) {
                 LyricsPage(state.lyrics, track.id, state.durationMs, viewModel)
             } else {
-                ArtworkPage(track, state, viewModel)
+                Box {
+                    ArtworkPage(track, state, viewModel)
+                    ArtworkCountdown(state.lyrics, viewModel.position, Modifier.align(Alignment.Center))
+                }
             }
         }
 
@@ -366,6 +369,13 @@ private fun SyncedLyrics(lines: List<LyricLine>, trackId: String, viewModel: Pla
             Modifier.align(Alignment.TopCenter)
         )
     }
+}
+
+@Composable
+private fun ArtworkCountdown(lyrics: LyricsState, position: StateFlow<Long>, modifier: Modifier) {
+    val positionMs by position.collectAsStateWithLifecycle()
+    val lines = (lyrics as? LyricsState.Synced)?.lines
+    Countdown(lines?.let { TextTools.countdown(it, positionMs) }, modifier)
 }
 
 /** Отсчёт 3-2-1 перед первой строкой. */
