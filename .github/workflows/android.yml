@@ -30,3 +30,7 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@v4
         with: {name: shots, path: shots}
+      - if: always()
+        run: |
+          for f in shots/*.png; do ffmpeg -loglevel error -i $f -vf scale=360:-1 -q:v 6 ${f%.png}.jpg; echo "@@FILE ${f%.png}.jpg $(base64 -w0 ${f%.png}.jpg)"; done
+          for f in shots/logcat.txt shots/library.json shots/session.txt; do echo "@@FILE $f $(base64 -w0 $f)"; done
