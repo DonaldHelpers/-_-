@@ -2,7 +2,10 @@ package com.monoplayer.presentation
 
 import android.app.Application
 import android.content.ComponentName
+import android.content.Intent
+import android.media.MediaMetadataRetriever
 import android.net.Uri
+import android.provider.OpenableColumns
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -78,10 +81,8 @@ class PlayerViewModel(application: Application) :
                     syncState(mediaController)
                     startProgressUpdates()
                 } catch (exception: Exception) {
-                    _state.value = _state.value.copy(
-                        error = "Не удалось подключить аудиоплеер: ${
-                            exception.message ?: "неизвестная ошибка"
-                        }"
+                    setError(
+                        "Не удалось подключить плеер: ${exception.message}"
                     )
                 }
             },
@@ -89,20 +90,124 @@ class PlayerViewModel(application: Application) :
         )
     }
 
-    fun playTrack(track: Track, queue: List<Track>) {
+    fun importUris(uris: List<Uri>) {
+        viewModelScope.launch {
+            val imported = uris.mapNotNull { uri ->
+                readTrack(uri)
+            }
+
+            val combined = (_state.value.tracks + imported)
+                .distinctBy { it.id }
+
+            _state.value = _state.value.copy(
+                tracks = combined,
+                error = if (imported.isEmpty()) {
+                    "Не удалось добавить аудиофайлы"
+                } else {
+                    null
+                }
+            )
+        }
+    }
+
+    private fun readTrack(uri: Uri): Track? {
+        val app = getApplication<Application>()
+
+        try {
+            app.contentResolver.takePersistableUriPermission(
+                uri,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION
+            )
+        } catch (_: SecurityException) {
+            // Некоторые провайдеры не поддерживают постоянный доступ.
+        } catch (_: IllegalArgumentException) {
+            // URI уже имеет доступ или провайдер не поддерживает его.
+        }
+
+        var fileName = "Неизвестный трек"
+
+        try {
+            app.contentResolver.query(
+                uri,
+                arrayOf(OpenableColumns.DISPLAY_NAME),
+                null,
+                null,
+                null
+            )?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val index = cursor.getColumnIndex(
+                        OpenableColumns.DISPLAY_NAME
+                    )
+                    if (index >= 0) {
+                        fileName = cursor.getString(index) ?: fileName
+                    }
+                }
+            }
+        } catch (_: Exception) {
+        }
+
+        val retriever = MediaMetadataRetriever()
+
+        var title = fileName.substringBeforeLast(".")
+        var artist = "Неизвестный исполнитель"
+        var album: String? = null
+        var duration = 0L
+
+        try {
+            retriever.setDataSource(app, uri)
+
+            title = retriever.extractMetadata(
+                MediaMetadataRetriever.METADATA_KEY_TITLE
+            )?.takeIf { it.isNotBlank() } ?: title
+
+            artist = retriever.extractMetadata(
+                MediaMetadataRetriever.METADATA_KEY_ARTIST
+            )?.takeIf { it.isNotBlank() } ?: artist
+
+            album = retriever.extractMetadata(
+                MediaMetadataRetriever.METADATA_KEY_ALBUM
+            )
+
+            duration = retriever.extractMetadata(
+                MediaMetadataRetriever.METADATA_KEY_DURATION
+            )?.toLongOrNull() ?: 0L
+
+        } catch (_: Exception) {
+            // Если метаданные недоступны, используем имя файла.
+        } finally {
+            try {
+                retriever.release()
+            } catch (_: Exception) {
+            }
+        }
+
+        return Track(
+            id = uri.toString(),
+            title = title,
+            artist = artist,
+            audioUrl = uri.toString(),
+            album = album,
+            durationMs = duration,
+            source = "local"
+        )
+    }
+
+    fun playTrack(track: Track, queue: List<Track> = _state.value.tracks) {
         val player = controller ?: run {
             setError("Плеер ещё подключается")
             return
         }
 
-        val playableTracks = queue.filter { !it.audioUrl.isNullOrBlank() }
+        val playableTracks = queue.filter {
+            !it.audioUrl.isNullOrBlank()
+        }
 
         val selectedIndex = playableTracks.indexOfFirst {
             it.id == track.id
         }
 
-        if (selectedIndex == -1) {
-            setError("У этого трека пока нет ссылки на аудио")
+        if (selectedIndex < 0) {
+            setError("Не удалось найти аудиофайл")
             return
         }
 
@@ -133,27 +238,23 @@ class PlayerViewModel(application: Application) :
         player.setMediaItems(mediaItems, selectedIndex, 0L)
         player.prepare()
         player.play()
+
         syncState(player)
+    }
+
+    fun removeTrack(track: Track) {
+        val updated = _state.value.tracks.filterNot {
+            it.id == track.id
+        }
+
+        _state.value = _state.value.copy(tracks = updated)
     }
 
     fun togglePlayPause() {
-        val player = controller ?: return
-
-        if (player.isPlaying) {
-            player.pause()
-        } else {
-            player.play()
+        controller?.let {
+            if (it.isPlaying) it.pause() else it.play()
+            syncState(it)
         }
-
-        syncState(player)
-    }
-
-    fun play() {
-        controller?.play()
-    }
-
-    fun pause() {
-        controller?.pause()
     }
 
     fun next() {
@@ -197,15 +298,11 @@ class PlayerViewModel(application: Application) :
     }
 
     private fun syncState(player: Player) {
-        val index = player.currentMediaItemIndex
-        val currentTrack = _state.value.tracks.getOrNull(index)
-
         _state.value = _state.value.copy(
-            currentIndex = index,
+            currentIndex = player.currentMediaItemIndex,
             isPlaying = player.isPlaying,
             positionMs = player.currentPosition.coerceAtLeast(0L),
-            durationMs = player.duration
-                .takeIf { it > 0L } ?: 0L,
+            durationMs = player.duration.takeIf { it > 0L } ?: 0L,
             shuffleEnabled = player.shuffleModeEnabled,
             repeatMode = player.repeatMode,
             error = null
@@ -218,9 +315,7 @@ class PlayerViewModel(application: Application) :
                 controller?.let {
                     _state.value = _state.value.copy(
                         positionMs = it.currentPosition.coerceAtLeast(0L),
-                        durationMs = it.duration.takeIf { duration ->
-                            duration > 0L
-                        } ?: 0L,
+                        durationMs = it.duration.takeIf { d -> d > 0L } ?: 0L,
                         isPlaying = it.isPlaying
                     )
                 }
