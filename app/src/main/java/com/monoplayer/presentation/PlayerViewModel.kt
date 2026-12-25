@@ -11,279 +11,409 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
+import com.google.common.util.concurrent.ListenableFuture
+import com.monoplayer.data.ArtworkStore
+import com.monoplayer.data.FoundLyrics
+import com.monoplayer.data.LibraryStore
+import com.monoplayer.data.LyricsCache
+import com.monoplayer.data.OnlineLibrary
+import com.monoplayer.domain.LyricLine
+import com.monoplayer.domain.TextTools
 import com.monoplayer.domain.Track
 import com.monoplayer.service.PlaybackService
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.isActive
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+
+sealed interface LyricsState {
+    data object Loading : LyricsState
+    data class Synced(val lines: List<LyricLine>) : LyricsState
+    data class Plain(val text: String) : LyricsState
+    data object Instrumental : LyricsState
+    data object NotFound : LyricsState
+    data object Failed : LyricsState
+    data object Disabled : LyricsState
+}
 
 data class PlayerState(
     val tracks: List<Track> = emptyList(),
-    val currentIndex: Int = -1,
+    val currentId: String? = null,
     val isPlaying: Boolean = false,
-    val positionMs: Long = 0L,
     val durationMs: Long = 0L,
     val shuffleEnabled: Boolean = false,
     val repeatMode: Int = Player.REPEAT_MODE_OFF,
-    val isConnected: Boolean = false,
-    val error: String? = null
+    val lyrics: LyricsState = LyricsState.NotFound,
+    val onlineSearch: Boolean = true,
+    /** +1 переход вперёд, -1 назад: направление анимации обложки. */
+    val direction: Int = 1,
+    val message: String? = null
 ) {
-    val currentTrack: Track?
-        get() = tracks.getOrNull(currentIndex)
+    val currentTrack: Track? get() = tracks.firstOrNull { it.id == currentId }
 }
 
-class PlayerViewModel(application: Application) :
-    AndroidViewModel(application) {
+class PlayerViewModel(application: Application) : AndroidViewModel(application) {
 
-    private val _state = MutableStateFlow(PlayerState())
+    private val app = application
+    private val store = LibraryStore(application)
+    private val artwork = ArtworkStore(application)
+    private val lyricsCache = LyricsCache(application)
+    private val online = OnlineLibrary()
+
+    private val _state = MutableStateFlow(PlayerState(onlineSearch = store.onlineSearch))
     val state: StateFlow<PlayerState> = _state.asStateFlow()
 
-    private var controller: MediaController? = null
+    // Отдельный поток, чтобы тик позиции не перерисовывал весь список.
+    private val _position = MutableStateFlow(0L)
+    val position: StateFlow<Long> = _position.asStateFlow()
 
-    private val playerListener = object : Player.Listener {
-        override fun onEvents(player: Player, events: Player.Events) {
-            syncState(player)
+    private var future: ListenableFuture<MediaController>? = null
+    private var controller: MediaController? = null
+    private var lyricsJob: Job? = null
+    private val coverLock = Mutex()
+    private val saveLock = Mutex()
+    private val coversTried = mutableSetOf<String>()
+
+    private val listener = object : Player.Listener {
+        override fun onEvents(player: Player, events: Player.Events) = sync(player)
+
+        override fun onPlayerError(error: PlaybackException) {
+            val title = _state.value.currentTrack?.title ?: "трек"
+            showMessage("Не удалось воспроизвести «$title»")
         }
     }
 
     init {
-        connectToPlaybackService()
+        viewModelScope.launch {
+            val saved = withContext(Dispatchers.IO) { store.load() }
+            _state.update { it.copy(tracks = saved) }
+            connect()
+            findCovers()
+        }
     }
 
-    private fun connectToPlaybackService() {
-        val app = getApplication<Application>()
-
-        val token = SessionToken(
-            app,
-            ComponentName(app, PlaybackService::class.java)
-        )
-
-        val future = MediaController.Builder(app, token).buildAsync()
-
-        future.addListener(
+    private fun connect() {
+        val token = SessionToken(app, ComponentName(app, PlaybackService::class.java))
+        val pending = MediaController.Builder(app, token).buildAsync()
+        future = pending
+        pending.addListener(
             {
                 try {
-                    val mediaController = future.get()
-                    controller = mediaController
-                    mediaController.addListener(playerListener)
-
-                    _state.value = _state.value.copy(
-                        isConnected = true,
-                        error = null
-                    )
-
-                    syncState(mediaController)
-                    startProgressUpdates()
-                } catch (exception: Exception) {
-                    setError(
-                        "Не удалось подключить плеер: ${exception.message}"
-                    )
+                    val player = pending.get()
+                    controller = player
+                    player.addListener(listener)
+                    sync(player)
+                    trackPosition()
+                } catch (_: CancellationException) {
+                } catch (error: Exception) {
+                    showMessage("Не удалось подключить плеер")
                 }
             },
             ContextCompat.getMainExecutor(app)
         )
     }
 
+    private fun sync(player: Player) {
+        val id = player.currentMediaItem?.mediaId
+        val changed = id != _state.value.currentId
+        _state.update { old ->
+            val from = old.tracks.indexOfFirst { it.id == old.currentId }
+            val to = old.tracks.indexOfFirst { it.id == id }
+            old.copy(
+                currentId = id,
+                isPlaying = player.playWhenReady && player.playbackState != Player.STATE_ENDED &&
+                    player.playbackState != Player.STATE_IDLE,
+                durationMs = player.duration.takeIf { it > 0L } ?: 0L,
+                shuffleEnabled = player.shuffleModeEnabled,
+                repeatMode = player.repeatMode,
+                direction = if (changed && from >= 0 && to >= 0) (if (to > from) 1 else -1) else old.direction
+            )
+        }
+        _position.value = player.currentPosition.coerceAtLeast(0L)
+        if (changed) {
+            loadLyrics()
+            findCovers()
+        }
+    }
+
+    private fun trackPosition() {
+        viewModelScope.launch {
+            while (isActive) {
+                controller?.let { _position.value = it.currentPosition.coerceAtLeast(0L) }
+                delay(if (_state.value.isPlaying) 200L else 600L)
+            }
+        }
+    }
+
+    // --- Библиотека ---
+
     fun importUris(uris: List<Uri>) {
         viewModelScope.launch {
-            val imported = uris.mapNotNull { uri ->
-                readTrack(uri)
+            val known = _state.value.tracks.map { it.id }.toSet()
+            val imported = withContext(Dispatchers.IO) {
+                uris.distinct().filter { it.toString() !in known }.mapNotNull(::readTrack)
             }
-
-            val combined = (_state.value.tracks + imported)
-                .distinctBy { it.id }
-
-            _state.value = _state.value.copy(
-                tracks = combined,
-                error = if (imported.isEmpty()) {
-                    "Не удалось добавить аудиофайлы"
-                } else {
-                    null
-                }
-            )
+            if (imported.isEmpty()) {
+                showMessage("Эти файлы уже добавлены или не читаются")
+                return@launch
+            }
+            _state.update { it.copy(tracks = (it.tracks + imported).distinctBy(Track::id)) }
+            // Очередь уже играет: дописываем новые треки в конец.
+            controller?.takeIf { it.mediaItemCount > 0 }?.addMediaItems(imported.map(::toMediaItem))
+            persist()
+            findCovers()
         }
     }
 
     private fun readTrack(uri: Uri): Track? {
-        val app = getApplication<Application>()
-
         try {
-            app.contentResolver.takePersistableUriPermission(
-                uri,
-                Intent.FLAG_GRANT_READ_URI_PERMISSION
-            )
+            app.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
         } catch (_: SecurityException) {
-            // Некоторые провайдеры не поддерживают постоянный доступ.
-        } catch (_: IllegalArgumentException) {
-            // URI уже имеет доступ или провайдер не поддерживает его.
+            // Некоторые провайдеры не дают постоянный доступ.
         }
 
         var fileName = "Неизвестный трек"
-
-        try {
-            app.contentResolver.query(
-                uri,
-                arrayOf(OpenableColumns.DISPLAY_NAME),
-                null,
-                null,
-                null
-            )?.use { cursor ->
-                if (cursor.moveToFirst()) {
-                    val index = cursor.getColumnIndex(
-                        OpenableColumns.DISPLAY_NAME
-                    )
-                    if (index >= 0) {
-                        fileName = cursor.getString(index) ?: fileName
-                    }
+        runCatching {
+            app.contentResolver
+                .query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+                ?.use { cursor ->
+                    if (cursor.moveToFirst()) fileName = cursor.getString(0) ?: fileName
                 }
-            }
-        } catch (_: Exception) {
         }
 
+        val (guessedArtist, guessedTitle) = TextTools.guessFromFileName(fileName)
+        val id = uri.toString()
         val retriever = MediaMetadataRetriever()
-
-        var title = fileName.substringBeforeLast(".")
-        var artist = "Неизвестный исполнитель"
-        var album: String? = null
-        var duration = 0L
-
-        try {
+        return try {
             retriever.setDataSource(app, uri)
-
-            title = retriever.extractMetadata(
-                MediaMetadataRetriever.METADATA_KEY_TITLE
-            )?.takeIf { it.isNotBlank() } ?: title
-
-            artist = retriever.extractMetadata(
-                MediaMetadataRetriever.METADATA_KEY_ARTIST
-            )?.takeIf { it.isNotBlank() } ?: artist
-
-            album = retriever.extractMetadata(
-                MediaMetadataRetriever.METADATA_KEY_ALBUM
+            fun tag(key: Int) = retriever.extractMetadata(key)?.trim()?.takeIf { it.isNotEmpty() }
+            val taggedTitle = tag(MediaMetadataRetriever.METADATA_KEY_TITLE)
+            val cover = retriever.embeddedPicture?.let { artwork.save(id, it) }
+            Track(
+                id = id,
+                title = taggedTitle ?: guessedTitle,
+                artist = tag(MediaMetadataRetriever.METADATA_KEY_ARTIST)
+                    ?: guessedArtist ?: Track.UNKNOWN_ARTIST,
+                audioUrl = id,
+                album = tag(MediaMetadataRetriever.METADATA_KEY_ALBUM),
+                durationMs = tag(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L,
+                artworkUrl = cover?.url,
+                accent = cover?.accent
             )
-
-            duration = retriever.extractMetadata(
-                MediaMetadataRetriever.METADATA_KEY_DURATION
-            )?.toLongOrNull() ?: 0L
-
         } catch (_: Exception) {
-            // Если метаданные недоступны, используем имя файла.
+            null
         } finally {
-            try {
-                retriever.release()
-            } catch (_: Exception) {
-            }
+            runCatching { retriever.release() }
         }
-
-        return Track(
-            id = uri.toString(),
-            title = title,
-            artist = artist,
-            audioUrl = uri.toString(),
-            album = album,
-            durationMs = duration,
-            source = "local"
-        )
-    }
-
-    fun playTrack(track: Track, queue: List<Track> = _state.value.tracks) {
-        val player = controller ?: run {
-            setError("Плеер ещё подключается")
-            return
-        }
-
-        val playableTracks = queue.filter {
-            !it.audioUrl.isNullOrBlank()
-        }
-
-        val selectedIndex = playableTracks.indexOfFirst {
-            it.id == track.id
-        }
-
-        if (selectedIndex < 0) {
-            setError("Не удалось найти аудиофайл")
-            return
-        }
-
-        val mediaItems = playableTracks.map { item ->
-            MediaItem.Builder()
-                .setMediaId(item.id)
-                .setUri(Uri.parse(item.audioUrl))
-                .setMediaMetadata(
-                    MediaMetadata.Builder()
-                        .setTitle(item.title)
-                        .setArtist(item.artist)
-                        .setAlbumTitle(item.album)
-                        .apply {
-                            item.artworkUrl?.let {
-                                setArtworkUri(Uri.parse(it))
-                            }
-                        }
-                        .build()
-                )
-                .build()
-        }
-
-        _state.value = _state.value.copy(
-            tracks = playableTracks,
-            error = null
-        )
-
-        player.setMediaItems(mediaItems, selectedIndex, 0L)
-        player.prepare()
-        player.play()
-
-        syncState(player)
     }
 
     fun removeTrack(track: Track) {
-        val updated = _state.value.tracks.filterNot {
-            it.id == track.id
+        controller?.let { player ->
+            indexInQueue(player, track.id)?.let(player::removeMediaItem)
         }
+        _state.update { it.copy(tracks = it.tracks.filterNot { item -> item.id == track.id }) }
+        viewModelScope.launch(Dispatchers.IO) {
+            artwork.delete(track.id)
+            lyricsCache.delete(track.id)
+            runCatching {
+                app.contentResolver.releasePersistableUriPermission(
+                    Uri.parse(track.audioUrl), Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            }
+        }
+        persist()
+    }
 
-        _state.value = _state.value.copy(tracks = updated)
+    fun toggleFavorite(id: String) {
+        updateTrack(id) { it.copy(isFavorite = !it.isFavorite) }
+    }
+
+    private fun updateTrack(id: String, change: (Track) -> Track) {
+        _state.update { state ->
+            state.copy(tracks = state.tracks.map { if (it.id == id) change(it) else it })
+        }
+        persist()
+    }
+
+    private fun persist() {
+        viewModelScope.launch {
+            saveLock.withLock {
+                val tracks = _state.value.tracks
+                withContext(Dispatchers.IO) { store.save(tracks) }
+            }
+        }
+    }
+
+    // --- Онлайн: обложки и тексты ---
+
+    private fun findCovers() {
+        viewModelScope.launch {
+            coverLock.withLock {
+                while (_state.value.onlineSearch) {
+                    val missing = _state.value.tracks.filter {
+                        it.artworkUrl == null && it.hasArtist && it.id !in coversTried
+                    }
+                    // Сначала обложка играющего трека.
+                    val track = missing.firstOrNull { it.id == _state.value.currentId }
+                        ?: missing.firstOrNull() ?: break
+                    coversTried += track.id
+                    val found = try {
+                        online.cover(track)?.let { bytes ->
+                            withContext(Dispatchers.IO) { artwork.save(track.id, bytes) }
+                        }
+                    } catch (error: CancellationException) {
+                        throw error
+                    } catch (_: Exception) {
+                        null
+                    } ?: continue
+                    if (_state.value.tracks.none { it.id == track.id }) continue
+                    updateTrack(track.id) { it.copy(artworkUrl = found.url, accent = found.accent) }
+                    refreshInQueue(track.id)
+                }
+            }
+        }
+    }
+
+    private fun loadLyrics(force: Boolean = false) {
+        lyricsJob?.cancel()
+        val track = _state.value.currentTrack
+        if (track == null) {
+            _state.update { it.copy(lyrics = LyricsState.NotFound) }
+            return
+        }
+        _state.update { it.copy(lyrics = LyricsState.Loading) }
+        lyricsJob = viewModelScope.launch {
+            val result = try {
+                val cached = withContext(Dispatchers.IO) {
+                    if (force) null else lyricsCache.read(track.id)
+                }
+                when {
+                    cached != null -> cached.toState()
+                    !_state.value.onlineSearch -> LyricsState.Disabled
+                    else -> {
+                        val found = online.lyrics(track)
+                        withContext(Dispatchers.IO) { lyricsCache.write(track.id, found) }
+                        found.toState()
+                    }
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                LyricsState.Failed
+            }
+            _state.update { it.copy(lyrics = result) }
+        }
+    }
+
+    private fun FoundLyrics.toState(): LyricsState {
+        val lines = synced?.let(TextTools::parseLrc).orEmpty()
+        val text = plain
+        return when {
+            lines.isNotEmpty() -> LyricsState.Synced(lines)
+            text != null -> LyricsState.Plain(text)
+            instrumental -> LyricsState.Instrumental
+            else -> LyricsState.NotFound
+        }
+    }
+
+    fun retryLyrics() = loadLyrics(force = true)
+
+    fun setOnlineSearch(enabled: Boolean) {
+        store.onlineSearch = enabled
+        _state.update { it.copy(onlineSearch = enabled) }
+        coversTried.clear()
+        loadLyrics()
+        findCovers()
+    }
+
+    // --- Воспроизведение ---
+
+    private fun toMediaItem(track: Track): MediaItem =
+        MediaItem.Builder()
+            .setMediaId(track.id)
+            .setUri(Uri.parse(track.audioUrl))
+            .setMediaMetadata(
+                MediaMetadata.Builder()
+                    .setTitle(track.title)
+                    .setArtist(track.artist)
+                    .setAlbumTitle(track.album)
+                    .setArtworkUri(track.artworkUrl?.let(Uri::parse))
+                    .build()
+            )
+            .build()
+
+    private fun indexInQueue(player: Player, id: String): Int? =
+        (0 until player.mediaItemCount).firstOrNull { player.getMediaItemAt(it).mediaId == id }
+
+    /** Обновляет обложку в системном уведомлении, не прерывая звук. */
+    private fun refreshInQueue(id: String) {
+        val player = controller ?: return
+        val index = indexInQueue(player, id) ?: return
+        val track = _state.value.tracks.firstOrNull { it.id == id } ?: return
+        player.replaceMediaItem(index, toMediaItem(track))
+    }
+
+    fun play(track: Track) {
+        val player = controller ?: return showMessage("Плеер ещё подключается")
+        val index = indexInQueue(player, track.id)
+        if (index != null) {
+            if (track.id != player.currentMediaItem?.mediaId) player.seekToDefaultPosition(index)
+        } else {
+            val tracks = _state.value.tracks
+            val start = tracks.indexOfFirst { it.id == track.id }
+            if (start < 0) return
+            player.setMediaItems(tracks.map(::toMediaItem), start, 0L)
+        }
+        player.prepare()
+        player.play()
+    }
+
+    fun shuffleAll() {
+        val random = _state.value.tracks.randomOrNull() ?: return
+        controller?.shuffleModeEnabled = true
+        play(random)
     }
 
     fun togglePlayPause() {
-        controller?.let {
-            if (it.isPlaying) it.pause() else it.play()
-            syncState(it)
+        val player = controller ?: return
+        if (_state.value.isPlaying) {
+            player.pause()
+        } else {
+            if (player.playbackState == Player.STATE_IDLE) player.prepare()
+            if (player.playbackState == Player.STATE_ENDED) player.seekToDefaultPosition()
+            player.play()
         }
     }
 
     fun next() {
-        controller?.let {
-            if (it.hasNextMediaItem()) {
-                it.seekToNextMediaItem()
-            }
-        }
+        controller?.seekToNextMediaItem()
     }
 
     fun previous() {
-        controller?.let {
-            if (it.currentPosition > 3000L) {
-                it.seekTo(0L)
-            } else if (it.hasPreviousMediaItem()) {
-                it.seekToPreviousMediaItem()
-            }
-        }
+        // Первые 3 секунды: предыдущий трек, дальше: в начало текущего.
+        controller?.seekToPrevious()
     }
 
     fun seekTo(positionMs: Long) {
         controller?.seekTo(positionMs.coerceAtLeast(0L))
+        _position.value = positionMs.coerceAtLeast(0L)
     }
 
     fun toggleShuffle() {
-        controller?.let {
-            it.shuffleModeEnabled = !it.shuffleModeEnabled
-            syncState(it)
-        }
+        controller?.let { it.shuffleModeEnabled = !it.shuffleModeEnabled }
     }
 
     fun cycleRepeatMode() {
@@ -293,45 +423,21 @@ class PlayerViewModel(application: Application) :
                 Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
                 else -> Player.REPEAT_MODE_OFF
             }
-            syncState(it)
         }
     }
 
-    private fun syncState(player: Player) {
-        _state.value = _state.value.copy(
-            currentIndex = player.currentMediaItemIndex,
-            isPlaying = player.isPlaying,
-            positionMs = player.currentPosition.coerceAtLeast(0L),
-            durationMs = player.duration.takeIf { it > 0L } ?: 0L,
-            shuffleEnabled = player.shuffleModeEnabled,
-            repeatMode = player.repeatMode,
-            error = null
-        )
+    private fun showMessage(text: String) {
+        _state.update { it.copy(message = text) }
     }
 
-    private fun startProgressUpdates() {
-        viewModelScope.launch {
-            while (isActive) {
-                controller?.let {
-                    _state.value = _state.value.copy(
-                        positionMs = it.currentPosition.coerceAtLeast(0L),
-                        durationMs = it.duration.takeIf { d -> d > 0L } ?: 0L,
-                        isPlaying = it.isPlaying
-                    )
-                }
-                delay(500L)
-            }
-        }
-    }
-
-    private fun setError(message: String) {
-        _state.value = _state.value.copy(error = message)
+    fun messageShown() {
+        _state.update { it.copy(message = null) }
     }
 
     override fun onCleared() {
-        controller?.removeListener(playerListener)
-        controller?.release()
+        controller?.removeListener(listener)
         controller = null
+        future?.let(MediaController::releaseFuture)
         super.onCleared()
     }
 }

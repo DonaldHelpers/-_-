@@ -1,0 +1,414 @@
+package com.monoplayer.presentation
+
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.basicMarquee
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.Lyrics
+import androidx.compose.material.icons.rounded.Repeat
+import androidx.compose.material.icons.rounded.RepeatOne
+import androidx.compose.material.icons.rounded.Shuffle
+import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.min
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.media3.common.Player
+import com.monoplayer.domain.LyricLine
+import com.monoplayer.domain.TextTools
+import com.monoplayer.domain.Track
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.StateFlow
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun NowPlaying(state: PlayerState, viewModel: PlayerViewModel, onClose: () -> Unit) {
+    val track = state.currentTrack ?: return
+    var showLyrics by rememberSaveable { mutableStateOf(false) }
+
+    val background = MaterialTheme.colorScheme.background
+    val tint by animateColorAsState(
+        track.accent?.let { Color(it) } ?: MaterialTheme.colorScheme.surfaceVariant,
+        tween(700),
+        label = "accent"
+    )
+
+    // Пока читаем текст, экран не гаснет.
+    val view = LocalView.current
+    LaunchedEffect(showLyrics, state.isPlaying) {
+        view.keepScreenOn = showLyrics && state.isPlaying
+    }
+    androidx.compose.runtime.DisposableEffect(view) {
+        onDispose { view.keepScreenOn = false }
+    }
+
+    Column(
+        Modifier
+            .fillMaxSize()
+            .background(background)
+            .background(Brush.verticalGradient(listOf(tint.copy(alpha = 0.55f), tint.copy(alpha = 0.04f))))
+            // Не пропускаем нажатия к списку под плеером.
+            .pointerInput(Unit) { detectTapGestures() }
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .padding(horizontal = 24.dp)
+    ) {
+        Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onClose) { Icon(Icons.Rounded.KeyboardArrowDown, "Свернуть") }
+            Text(
+                if (showLyrics) "Текст песни" else "Сейчас играет",
+                style = MaterialTheme.typography.labelLarge,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.weight(1f)
+            )
+            IconButton(onClick = { showLyrics = !showLyrics }) {
+                Icon(
+                    Icons.Rounded.Lyrics,
+                    if (showLyrics) "Показать обложку" else "Показать текст",
+                    tint = if (showLyrics) MaterialTheme.colorScheme.primary
+                    else MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+
+        Crossfade(showLyrics, Modifier.weight(1f).fillMaxWidth(), label = "page") { lyrics ->
+            if (lyrics) {
+                LyricsPage(state.lyrics, track.id, viewModel)
+            } else {
+                ArtworkPage(track, state, viewModel)
+            }
+        }
+
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    track.title,
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    modifier = Modifier.basicMarquee()
+                )
+                Text(
+                    track.artist,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    modifier = Modifier.basicMarquee()
+                )
+            }
+            FavoriteButton(track) { viewModel.toggleFavorite(track.id) }
+        }
+
+        SeekBar(viewModel.position, state.durationMs, viewModel::seekTo)
+        Controls(state, viewModel)
+        Spacer(Modifier.height(16.dp))
+    }
+}
+
+@Composable
+private fun ArtworkPage(track: Track, state: PlayerState, viewModel: PlayerViewModel) {
+    val scale by animateFloatAsState(
+        if (state.isPlaying) 1f else 0.85f,
+        spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessLow),
+        label = "artScale"
+    )
+
+    BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        val side = min(maxWidth, maxHeight) - 16.dp
+        var drag by remember { mutableFloatStateOf(0f) }
+
+        AnimatedContent(
+            targetState = track,
+            contentKey = { it.id },
+            transitionSpec = {
+                val direction = state.direction
+                (slideInHorizontally(spring(stiffness = Spring.StiffnessLow)) { it * direction } + fadeIn()) togetherWith
+                    (slideOutHorizontally(tween(300)) { -it / 2 * direction } + fadeOut(tween(200)))
+            },
+            contentAlignment = Alignment.Center,
+            label = "artwork",
+            modifier = Modifier
+                .fillMaxSize()
+                // Свайп по обложке переключает треки.
+                .pointerInput(Unit) {
+                    detectHorizontalDragGestures(
+                        onDragStart = { drag = 0f },
+                        onDragEnd = {
+                            if (drag < -120f) viewModel.next()
+                            if (drag > 120f) viewModel.previous()
+                        }
+                    ) { _, amount -> drag += amount }
+                }
+        ) { shown ->
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Cover(
+                    shown.artworkUrl,
+                    RoundedCornerShape(28.dp),
+                    Modifier
+                        .size(side)
+                        .graphicsLayer {
+                            scaleX = scale
+                            scaleY = scale
+                        }
+                        .shadow(24.dp, RoundedCornerShape(28.dp))
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun LyricsPage(lyrics: LyricsState, trackId: String, viewModel: PlayerViewModel) {
+    AnimatedContent(
+        targetState = lyrics,
+        transitionSpec = { fadeIn(tween(350)) togetherWith fadeOut(tween(200)) },
+        label = "lyrics",
+        modifier = Modifier.fillMaxSize()
+    ) { current ->
+        when (current) {
+            is LyricsState.Synced -> SyncedLyrics(current.lines, trackId, viewModel)
+            is LyricsState.Plain -> Text(
+                current.text,
+                style = MaterialTheme.typography.titleLarge,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(vertical = 16.dp)
+            )
+            else -> Column(
+                Modifier.fillMaxSize(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
+            ) {
+                if (current == LyricsState.Loading) {
+                    CircularProgressIndicator()
+                    Spacer(Modifier.height(12.dp))
+                }
+                Text(
+                    when (current) {
+                        LyricsState.Loading -> "Ищем текст…"
+                        LyricsState.Instrumental -> "Инструментальная композиция"
+                        LyricsState.Failed -> "Не удалось загрузить. Проверь интернет."
+                        LyricsState.Disabled -> "Поиск в сети выключен в настройках"
+                        else -> "Текст не найден"
+                    },
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center
+                )
+                if (current == LyricsState.Failed || current == LyricsState.NotFound) {
+                    TextButton(onClick = viewModel::retryLyrics) { Text("Повторить") }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SyncedLyrics(lines: List<LyricLine>, trackId: String, viewModel: PlayerViewModel) {
+    val positionMs by viewModel.position.collectAsStateWithLifecycle()
+    val active = TextTools.activeLine(lines, positionMs + 150)
+    val list = rememberLazyListState()
+    val dragged by list.interactionSource.collectIsDraggedAsState()
+    var userScrolling by remember(trackId) { mutableStateOf(false) }
+
+    // После ручной прокрутки ждём 3 секунды и возвращаемся к текущей строке.
+    LaunchedEffect(dragged) {
+        if (dragged) {
+            userScrolling = true
+        } else if (userScrolling) {
+            delay(3000)
+            userScrolling = false
+        }
+    }
+
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        LaunchedEffect(active, userScrolling, lines) {
+            if (!userScrolling) list.animateScrollToItem(active.coerceAtLeast(0))
+        }
+        LazyColumn(
+            state = list,
+            contentPadding = PaddingValues(top = maxHeight * 0.3f, bottom = maxHeight * 0.7f),
+            modifier = Modifier.fillMaxSize()
+        ) {
+            itemsIndexed(lines) { index, line ->
+                val alpha by animateFloatAsState(if (index == active) 1f else 0.35f, label = "lineAlpha")
+                val scale by animateFloatAsState(if (index == active) 1f else 0.9f, label = "lineScale")
+                Text(
+                    line.text.ifEmpty { "♪" },
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable {
+                            userScrolling = false
+                            viewModel.seekTo(line.timeMs)
+                        }
+                        .graphicsLayer {
+                            this.alpha = alpha
+                            scaleX = scale
+                            scaleY = scale
+                            transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0.5f)
+                        }
+                        .padding(vertical = 8.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun FavoriteButton(track: Track, onClick: () -> Unit) {
+    IconButton(onClick = onClick) {
+        AnimatedContent(
+            targetState = track.isFavorite,
+            transitionSpec = {
+                scaleIn(spring(dampingRatio = Spring.DampingRatioHighBouncy)) togetherWith scaleOut()
+            },
+            label = "favorite"
+        ) { favorite ->
+            Icon(
+                if (favorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                if (favorite) "Убрать из избранного" else "В избранное",
+                modifier = Modifier.size(28.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun SeekBar(position: StateFlow<Long>, durationMs: Long, onSeek: (Long) -> Unit) {
+    val positionMs by position.collectAsStateWithLifecycle()
+    var dragging by remember { mutableStateOf<Float?>(null) }
+    val end = durationMs.coerceAtLeast(1L).toFloat()
+    val value = dragging ?: positionMs.toFloat().coerceIn(0f, end)
+
+    Slider(
+        value = value,
+        onValueChange = { dragging = it },
+        onValueChangeFinished = {
+            dragging?.let { onSeek(it.toLong()) }
+            dragging = null
+        },
+        valueRange = 0f..end,
+        enabled = durationMs > 0
+    )
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        val style = MaterialTheme.typography.labelMedium
+        val color = MaterialTheme.colorScheme.onSurfaceVariant
+        Text(formatTime(value.toLong()), style = style, color = color)
+        Text(formatTime(durationMs), style = style, color = color)
+    }
+}
+
+@Composable
+private fun Controls(state: PlayerState, viewModel: PlayerViewModel) {
+    val active = MaterialTheme.colorScheme.primary
+    val idle = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+
+    Row(
+        Modifier.fillMaxWidth().padding(top = 8.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        IconButton(onClick = viewModel::toggleShuffle) {
+            Icon(Icons.Rounded.Shuffle, "Перемешать", tint = if (state.shuffleEnabled) active else idle)
+        }
+        IconButton(onClick = viewModel::previous, modifier = Modifier.size(56.dp)) {
+            Icon(Icons.Rounded.SkipPrevious, "Предыдущий трек", Modifier.size(40.dp))
+        }
+        Box(
+            Modifier
+                .size(76.dp)
+                .clip(CircleShape)
+                .background(active)
+                .clickable(onClick = viewModel::togglePlayPause),
+            contentAlignment = Alignment.Center
+        ) {
+            PlayPauseIcon(state.isPlaying, MaterialTheme.colorScheme.onPrimary, 42.dp)
+        }
+        IconButton(onClick = viewModel::next, modifier = Modifier.size(56.dp)) {
+            Icon(Icons.Rounded.SkipNext, "Следующий трек", Modifier.size(40.dp))
+        }
+        IconButton(onClick = viewModel::cycleRepeatMode) {
+            Icon(
+                if (state.repeatMode == Player.REPEAT_MODE_ONE) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
+                "Повтор",
+                tint = if (state.repeatMode != Player.REPEAT_MODE_OFF) active else idle
+            )
+        }
+    }
+}
+
+private fun formatTime(milliseconds: Long): String {
+    val seconds = milliseconds.coerceAtLeast(0L) / 1000
+    return "%d:%02d".format(seconds / 60, seconds % 60)
+}

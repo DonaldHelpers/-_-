@@ -1,0 +1,5 @@
+<resources>
+    <style name="Theme.MonoPlayer" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#0E0E0F</item>
+    </style>
+</resources>
