@@ -55,7 +55,6 @@ import androidx.compose.material.icons.rounded.RepeatOne
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
@@ -251,8 +250,6 @@ private fun ArtworkPage(track: Track, state: PlayerState, viewModel: PlayerViewM
 
 @Composable
 private fun LyricsPage(lyrics: LyricsState, trackId: String, viewModel: PlayerViewModel) {
-    // Строки для ручной разметки; null, когда разметка не идёт.
-    var marking by remember(trackId) { mutableStateOf<List<String>?>(null) }
     var lrcTarget by rememberSaveable { mutableStateOf<String?>(null) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         val id = lrcTarget
@@ -262,24 +259,6 @@ private fun LyricsPage(lyrics: LyricsState, trackId: String, viewModel: PlayerVi
         lrcTarget = trackId
         picker.launch("*/*")
     }
-    fun startMarking(lines: List<String>) {
-        marking = lines.map { it.trim() }.filter { it.isNotEmpty() }.ifEmpty { null }
-        if (marking != null) viewModel.startOver()
-    }
-
-    marking?.let { lines ->
-        TapSync(
-            lines = lines,
-            viewModel = viewModel,
-            onSave = {
-                viewModel.saveMarked(trackId, it)
-                marking = null
-            },
-            onCancel = { marking = null }
-        )
-        return
-    }
-
     AnimatedContent(
         targetState = lyrics,
         // Сдвиг таймингов не должен перезапускать анимацию страницы.
@@ -290,9 +269,9 @@ private fun LyricsPage(lyrics: LyricsState, trackId: String, viewModel: PlayerVi
     ) { current ->
         when (current) {
             is LyricsState.Synced -> Column(Modifier.fillMaxSize()) {
-                if (current.otherVersion) {
+                current.note?.let {
                     Text(
-                        "Тайминги от другой версии песни. Подвинь, если не совпадает.",
+                        it,
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -306,7 +285,6 @@ private fun LyricsPage(lyrics: LyricsState, trackId: String, viewModel: PlayerVi
                     )
                     TextButton(onClick = { viewModel.shiftLyrics(500) }) { Text("Позже") }
                     Spacer(Modifier.weight(1f))
-                    TextButton(onClick = { startMarking(current.lines.map { it.text }) }) { Text("Разметить") }
                     TextButton(onClick = pickLrc) { Text(".lrc") }
                 }
             }
@@ -317,7 +295,6 @@ private fun LyricsPage(lyrics: LyricsState, trackId: String, viewModel: PlayerVi
                     modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())
                 )
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    TextButton(onClick = { startMarking(current.text.lines()) }) { Text("Разметить тайминги") }
                     TextButton(onClick = pickLrc) { Text("Выбрать .lrc") }
                 }
             }
@@ -348,77 +325,6 @@ private fun LyricsPage(lyrics: LyricsState, trackId: String, viewModel: PlayerVi
                     TextButton(onClick = pickLrc) { Text("Выбрать .lrc") }
                 }
             }
-        }
-    }
-}
-
-/** Пользователь нажимает кнопку в начале каждой строки. */
-@Composable
-private fun TapSync(
-    lines: List<String>,
-    viewModel: PlayerViewModel,
-    onSave: (List<LyricLine>) -> Unit,
-    onCancel: () -> Unit
-) {
-    var times by remember(lines) { mutableStateOf(listOf<Long>()) }
-    val next = times.size
-
-    Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(
-            "Нажимай, когда начинается строка: $next из ${lines.size}",
-            style = MaterialTheme.typography.labelLarge
-        )
-        Column(
-            Modifier.weight(1f).fillMaxWidth(),
-            verticalArrangement = Arrangement.Center,
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Text(
-                lines.getOrNull(next - 1).orEmpty(),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center,
-                maxLines = 2
-            )
-            Spacer(Modifier.height(16.dp))
-            Text(
-                lines.getOrNull(next) ?: "Все строки отмечены",
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.Bold,
-                textAlign = TextAlign.Center
-            )
-            Spacer(Modifier.height(16.dp))
-            Text(
-                lines.getOrNull(next + 1).orEmpty(),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center,
-                maxLines = 2
-            )
-        }
-        Button(
-            onClick = {
-                if (next < lines.size) {
-                    times = times + viewModel.position.value
-                } else {
-                    onSave(lines.zip(times) { text, time -> LyricLine(time, text) })
-                }
-            },
-            modifier = Modifier.fillMaxWidth().height(64.dp)
-        ) {
-            Text(
-                if (next < lines.size) "Строка началась" else "Сохранить",
-                style = MaterialTheme.typography.titleMedium
-            )
-        }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            TextButton(
-                enabled = next > 0,
-                onClick = {
-                    // Возвращаемся на 3 секунды до отменённой отметки.
-                    viewModel.seekTo(times.last() - 3000)
-                    times = times.dropLast(1)
-                }
-            ) { Text("Назад на строку") }
-            TextButton(onClick = onCancel) { Text("Отмена") }
         }
     }
 }

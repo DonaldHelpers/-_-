@@ -47,7 +47,7 @@ sealed interface LyricsState {
     data class Synced(
         val lines: List<LyricLine>,
         val offsetMs: Long = 0L,
-        val otherVersion: Boolean = false
+        val note: String? = null
     ) : LyricsState
     data class Plain(val text: String) : LyricsState
     data object Instrumental : LyricsState
@@ -93,6 +93,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private var controller: MediaController? = null
     private var lyricsJob: Job? = null
     private var currentLyrics: FoundLyrics? = null
+    private var prefetchJob: Job? = null
     private val folders = FolderScanner(application)
     private val coverLock = Mutex()
     private val saveLock = Mutex()
@@ -447,7 +448,10 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                     !_state.value.onlineSearch -> LyricsState.Disabled
                     else -> {
                         val found = online.lyrics(track)
-                        withContext(Dispatchers.IO) { lyricsCache.write(track.id, found) }
+                        // Пустой ответ не запоминаем: в следующий раз поищем снова.
+                        if (!found.isEmpty) {
+                            withContext(Dispatchers.IO) { lyricsCache.write(track.id, found) }
+                        }
                         show(found)
                     }
                 }
@@ -457,6 +461,27 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 LyricsState.Failed
             }
             _state.update { it.copy(lyrics = result) }
+            prefetchNext()
+        }
+    }
+
+    /** Заранее ищет текст следующего трека, чтобы он появился сразу. */
+    private fun prefetchNext() {
+        val player = controller ?: return
+        if (!_state.value.onlineSearch || !player.hasNextMediaItem()) return
+        val id = player.getMediaItemAt(player.nextMediaItemIndex).mediaId
+        val track = _state.value.tracks.firstOrNull { it.id == id } ?: return
+        prefetchJob?.cancel()
+        prefetchJob = viewModelScope.launch {
+            try {
+                if (withContext(Dispatchers.IO) { lyricsCache.read(id) } != null) return@launch
+                val found = online.lyrics(track)
+                if (!found.isEmpty) withContext(Dispatchers.IO) { lyricsCache.write(id, found) }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                // Поищем ещё раз, когда трек заиграет.
+            }
         }
     }
 
@@ -468,9 +493,23 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private fun FoundLyrics.toState(): LyricsState {
         val lines = synced?.let(TextTools::parseLrc).orEmpty()
         val text = plain
+        val track = _state.value.currentTrack
+        val duration = track?.durationMs?.takeIf { it > 0 } ?: _state.value.durationMs
         return when {
-            lines.isNotEmpty() -> LyricsState.Synced(TextTools.shift(lines, offsetMs), offsetMs, otherVersion)
-            text != null -> LyricsState.Plain(text)
+            lines.isNotEmpty() -> LyricsState.Synced(
+                TextTools.shift(lines, offsetMs),
+                offsetMs,
+                if (otherVersion) "Тайминги от другой версии. Подвинь, если не совпадает." else null
+            )
+            text != null -> {
+                val estimated = TextTools.estimateLines(text, duration)
+                if (estimated.isEmpty()) LyricsState.Plain(text)
+                else LyricsState.Synced(
+                    TextTools.shift(estimated, offsetMs),
+                    offsetMs,
+                    "Тайминги подобраны автоматически и могут расходиться."
+                )
+            }
             instrumental -> LyricsState.Instrumental
             else -> LyricsState.NotFound
         }
@@ -492,32 +531,12 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         saveLyrics(id, lyrics.copy(offsetMs = lyrics.offsetMs + deltaMs))
     }
 
-    fun saveMarked(trackId: String, lines: List<LyricLine>) {
-        saveLyrics(trackId, FoundLyrics(synced = TextTools.toLrc(lines)))
-        showMessage("Тайминги сохранены")
-    }
-
     fun importLrc(trackId: String, uri: Uri) {
         viewModelScope.launch {
             val lrc = withContext(Dispatchers.IO) { readLrc(uri) }
                 ?: return@launch showMessage("В этом файле нет таймингов LRC")
             saveLyrics(trackId, FoundLyrics(synced = lrc))
         }
-    }
-
-    fun startOver() {
-        seekTo(0L)
-        if (!_state.value.isPlaying) togglePlayPause()
-    }
-
-    fun retryLyrics() = loadLyrics(force = true)
-
-    fun setOnlineSearch(enabled: Boolean) {
-        store.onlineSearch = enabled
-        _state.update { it.copy(onlineSearch = enabled) }
-        coversTried.clear()
-        loadLyrics()
-        findCovers()
     }
 
     // --- Воспроизведение ---

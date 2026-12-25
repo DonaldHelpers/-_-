@@ -6,12 +6,21 @@ import java.io.File
 
 class LyricsCache(context: Context) {
 
-    private val folder = File(context.filesDir, "lyrics3").apply { mkdirs() }
+    private val folder = File(context.filesDir, "lyrics4").apply { mkdirs() }
 
     private fun file(trackId: String) = File(folder, cacheName(trackId) + ".json")
 
-    fun read(trackId: String): FoundLyrics? = runCatching {
-        val json = JSONObject(file(trackId).readText())
+    // Из прошлой версии переносим только то, что пользователь добавил сам:
+    // автоматически найденные тексты могли быть от другой песни.
+    private val previous = File(context.filesDir, "lyrics3")
+
+    fun read(trackId: String): FoundLyrics? =
+        parse(file(trackId))
+            ?: parse(File(previous, cacheName(trackId) + ".json"))
+                ?.takeIf { it.synced != null && it.plain == null }
+
+    private fun parse(source: File): FoundLyrics? = runCatching {
+        val json = JSONObject(source.readText())
         FoundLyrics(
             synced = json.optString("synced").ifEmpty { null },
             plain = json.optString("plain").ifEmpty { null },
@@ -37,5 +46,6 @@ class LyricsCache(context: Context) {
 
     fun delete(trackId: String) {
         file(trackId).delete()
+        File(previous, cacheName(trackId) + ".json").delete()
     }
 }

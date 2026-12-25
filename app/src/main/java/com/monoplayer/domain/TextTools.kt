@@ -43,13 +43,48 @@ object TextTools {
     fun shift(lines: List<LyricLine>, offsetMs: Long): List<LyricLine> =
         lines.map { it.copy(timeMs = (it.timeMs + offsetMs).coerceAtLeast(0L)) }
 
-    /** Собирает LRC из строк, размеченных пользователем. */
-    fun toLrc(lines: List<LyricLine>): String = lines.joinToString("\n") {
-        val minutes = it.timeMs / 60_000
-        val seconds = it.timeMs / 1000 % 60
-        val millis = it.timeMs % 1000
-        "[" + minutes.toString().padStart(2, '0') + ":" + seconds.toString().padStart(2, '0') +
-            "." + millis.toString().padStart(3, '0') + "]" + it.text
+    /**
+     * Тайминги для текста без разметки: время делится по числу слогов,
+     * пустые строки между куплетами дают паузу.
+     */
+    fun estimateLines(text: String, durationMs: Long): List<LyricLine> {
+        val weighted = mutableListOf<Pair<String, Int>>()
+        var pause = 0
+        text.lines().map { it.trim() }.forEach { line ->
+            if (line.isEmpty()) {
+                if (weighted.isNotEmpty()) pause = 8
+            } else {
+                if (pause > 0) weighted.add("" to pause)
+                pause = 0
+                val syllables = line.count { it.lowercaseChar() in "аеёиоуыэюяaeiouy" }
+                weighted.add(line to syllables + 2)
+            }
+        }
+        if (weighted.isEmpty() || durationMs <= 0) return emptyList()
+        val start = minOf(durationMs * 8 / 100, 15_000L)
+        val span = durationMs * 95 / 100 - start
+        val total = weighted.sumOf { it.second }
+        var passed = 0
+        return weighted.map { (line, weight) ->
+            LyricLine(start + span * passed / total, line).also { passed += weight }
+        }
+    }
+
+    /** Убирает служебные строки с авторами, которые добавляет NetEase. */
+    fun stripCredits(lrc: String): String =
+        lrc.lines().filterNot {
+            Regex("""](\s*(作词|作曲|编曲|制作|混音|监制|录音|母带|纯音乐))""").containsMatchIn(it) ||
+                Regex("""]\s*(lyrics|composed|written|produced)\s+by\s*[:：]""", RegexOption.IGNORE_CASE)
+                    .containsMatchIn(it)
+        }.joinToString("\n")
+
+    /** Та же самая песня: названия равны, а не просто одно входит в другое. */
+    fun sameTitle(first: String, second: String): Boolean {
+        fun key(value: String) = normalize(
+            value.replace(Regex("""\s[-–—]\s.*\b(remaster(ed)?|version|edit|mix)\b.*""", RegexOption.IGNORE_CASE), "")
+        )
+        val a = key(first)
+        return a.isNotEmpty() && a == key(second)
     }
 
     /** Файлы .lrc бывают в UTF-8 и в старой русской cp1251. */
