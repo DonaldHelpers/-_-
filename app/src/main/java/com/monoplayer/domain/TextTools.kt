@@ -40,17 +40,23 @@ object TextTools {
         }
     }
 
-    /** Примерные тайминги для текста без разметки: время делится по длине строк. */
-    fun estimateLines(text: String, durationMs: Long): List<LyricLine> {
-        val lines = text.lines().map { it.trim() }.filter { it.isNotEmpty() }
-        if (lines.isEmpty() || durationMs <= 0) return emptyList()
-        val start = minOf(durationMs / 10, 15_000L)
-        val span = durationMs * 95 / 100 - start
-        val total = lines.sumOf { it.length + 10 }
-        var passed = 0
-        return lines.map { line ->
-            LyricLine(start + span * passed / total, line).also { passed += line.length + 10 }
-        }
+    fun shift(lines: List<LyricLine>, offsetMs: Long): List<LyricLine> =
+        lines.map { it.copy(timeMs = (it.timeMs + offsetMs).coerceAtLeast(0L)) }
+
+    /** Собирает LRC из строк, размеченных пользователем. */
+    fun toLrc(lines: List<LyricLine>): String = lines.joinToString("\n") {
+        val minutes = it.timeMs / 60_000
+        val seconds = it.timeMs / 1000 % 60
+        val millis = it.timeMs % 1000
+        "[" + minutes.toString().padStart(2, '0') + ":" + seconds.toString().padStart(2, '0') +
+            "." + millis.toString().padStart(3, '0') + "]" + it.text
+    }
+
+    /** Файлы .lrc бывают в UTF-8 и в старой русской cp1251. */
+    fun decodeText(bytes: ByteArray): String {
+        val utf = String(bytes, Charsets.UTF_8)
+        val text = if ('\uFFFD' in utf) String(bytes, charset("windows-1251")) else utf
+        return text.removePrefix("\uFEFF")
     }
 
     /** 3, 2, 1 перед первой строкой со словами; иначе null. */

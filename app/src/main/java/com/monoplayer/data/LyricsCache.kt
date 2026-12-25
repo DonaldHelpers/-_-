@@ -6,7 +6,7 @@ import java.io.File
 
 class LyricsCache(context: Context) {
 
-    private val folder = File(context.filesDir, "lyrics2").apply { mkdirs() }
+    private val folder = File(context.filesDir, "lyrics3").apply { mkdirs() }
 
     private fun file(trackId: String) = File(folder, cacheName(trackId) + ".json")
 
@@ -15,7 +15,9 @@ class LyricsCache(context: Context) {
         FoundLyrics(
             synced = json.optString("synced").ifEmpty { null },
             plain = json.optString("plain").ifEmpty { null },
-            instrumental = json.optBoolean("instrumental")
+            instrumental = json.optBoolean("instrumental"),
+            offsetMs = json.optLong("offset"),
+            otherVersion = json.optBoolean("other")
         )
     }.getOrNull()
 
@@ -26,6 +28,8 @@ class LyricsCache(context: Context) {
                     .put("synced", lyrics.synced)
                     .put("plain", lyrics.plain)
                     .put("instrumental", lyrics.instrumental)
+                    .put("offset", lyrics.offsetMs)
+                    .put("other", lyrics.otherVersion)
                     .toString()
             )
         }

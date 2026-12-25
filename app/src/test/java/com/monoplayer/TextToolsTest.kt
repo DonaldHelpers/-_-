@@ -51,12 +51,10 @@ class TextToolsTest {
     }
 
     @Test
-    fun estimatesTimings() {
-        val lines = TextTools.estimateLines("a\n\nbb\nccc", 100_000)
-        assertEquals(listOf("a", "bb", "ccc"), lines.map { it.text })
-        assertEquals(10_000, lines.first().timeMs)
-        assertTrue(lines.zipWithNext().all { it.first.timeMs < it.second.timeMs })
-        assertTrue(lines.last().timeMs < 95_000)
+    fun writesLrcThatReadsBack() {
+        val lines = listOf(LyricLine(1_005, "a"), LyricLine(61_250, "б"))
+        assertEquals(lines, TextTools.parseLrc(TextTools.toLrc(lines)))
+        assertEquals(listOf(LyricLine(0, "a")), TextTools.shift(listOf(LyricLine(300, "a")), -500))
     }
 
     @Test

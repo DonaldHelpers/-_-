@@ -22,7 +22,11 @@ import kotlin.math.abs
 data class FoundLyrics(
     val synced: String? = null,
     val plain: String? = null,
-    val instrumental: Boolean = false
+    val instrumental: Boolean = false,
+    /** Сдвиг таймингов, подобранный пользователем. */
+    val offsetMs: Long = 0L,
+    /** Тайминги взяты от записи другой длины. */
+    val otherVersion: Boolean = false
 ) {
     val isEmpty get() = synced == null && plain == null && !instrumental
 }
@@ -91,6 +95,10 @@ class OnlineLibrary {
 
         val synced = candidates.firstOrNull { fits(it) && it.text("syncedLyrics") != null }
         if (synced != null) return@withContext toLyrics(synced, timingFits = true)
+        // Настоящие тайминги другой версии лучше, чем ничего: их можно подвинуть кнопками.
+        val closest = candidates.filter { it.text("syncedLyrics") != null }
+            .minByOrNull { abs(it.optDouble("duration") - seconds) }
+        if (closest != null) return@withContext toLyrics(closest, timingFits = false)
         plainOnly
             ?: candidates.firstOrNull()?.let { toLyrics(it, timingFits = false) }
             ?: FoundLyrics()
@@ -104,11 +112,11 @@ class OnlineLibrary {
 
     private fun toLyrics(item: JSONObject, timingFits: Boolean): FoundLyrics {
         val synced = item.text("syncedLyrics")
-        // Тайминги от записи другой длины разъехались бы, поэтому берём только слова.
         val plain = item.text("plainLyrics")
             ?: synced?.let { lrc -> TextTools.parseLrc(lrc).joinToString("\n") { it.text } }
         return FoundLyrics(
-            synced = synced.takeIf { timingFits },
+            synced = synced,
+            otherVersion = synced != null && !timingFits,
             plain = plain,
             instrumental = item.optBoolean("instrumental")
         )

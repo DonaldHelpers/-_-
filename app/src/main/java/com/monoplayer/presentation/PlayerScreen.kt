@@ -91,6 +91,10 @@ fun PlayerScreen(viewModel: PlayerViewModel = viewModel()) {
         if (image != null && id != null) viewModel.setCover(id, image)
     }
 
+    val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { tree ->
+        if (tree != null) viewModel.importFolder(tree)
+    }
+
     state.message?.let { message ->
         LaunchedEffect(message) {
             delay(3000)
@@ -106,6 +110,7 @@ fun PlayerScreen(viewModel: PlayerViewModel = viewModel()) {
                 state = state,
                 viewModel = viewModel,
                 onAdd = { picker.launch(arrayOf("audio/*")) },
+                onAddFolder = { folderPicker.launch(null) },
                 onPickCover = {
                     coverTarget = it
                     imagePicker.launch("image/*")
@@ -148,6 +153,7 @@ private fun Library(
     state: PlayerState,
     viewModel: PlayerViewModel,
     onAdd: () -> Unit,
+    onAddFolder: () -> Unit,
     onPickCover: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -178,6 +184,13 @@ private fun Library(
                 IconButton(onClick = { menu = true }) { Icon(Icons.Rounded.MoreVert, "Настройки") }
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                     DropdownMenuItem(
+                        text = { Text("Добавить папку с музыкой") },
+                        onClick = {
+                            menu = false
+                            onAddFolder()
+                        }
+                    )
+                    DropdownMenuItem(
                         text = { Text("Тексты и обложки из сети") },
                         trailingIcon = { Switch(checked = state.onlineSearch, onCheckedChange = null) },
                         onClick = { viewModel.setOnlineSearch(!state.onlineSearch) }
@@ -203,7 +216,7 @@ private fun Library(
         UpdateBanner(state.update, viewModel::installUpdate, viewModel::postponeUpdate)
 
         if (state.tracks.isEmpty()) {
-            EmptyLibrary(onAdd)
+            EmptyLibrary(onAdd, onAddFolder)
             return@Column
         }
 
@@ -258,7 +271,7 @@ private fun Library(
 }
 
 @Composable
-private fun EmptyLibrary(onAdd: () -> Unit) {
+private fun EmptyLibrary(onAdd: () -> Unit, onAddFolder: () -> Unit) {
     Column(
         Modifier.fillMaxSize().padding(32.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -274,7 +287,9 @@ private fun EmptyLibrary(onAdd: () -> Unit) {
             textAlign = TextAlign.Center
         )
         Spacer(Modifier.height(24.dp))
-        Button(onClick = onAdd) { Text("Добавить музыку") }
+        Button(onClick = onAddFolder) { Text("Добавить папку с музыкой") }
+        Spacer(Modifier.height(8.dp))
+        FilledTonalButton(onClick = onAdd) { Text("Выбрать отдельные файлы") }
     }
 }
 
