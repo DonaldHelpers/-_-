@@ -27,12 +27,14 @@ for n in re.findall(r"<node [^>]*>",open("u.xml").read()):
 adb logcat -c
 adb shell am start -W -n $P/.MainActivity
 sleep 25; shot 1-library
-tap "Bohemian Rhapsody"; sleep 8; shot 2-mini
-tap "Bohemian Rhapsody"; tap "Bohemian Rhapsody"; shot 3-player
-tap "Показать текст"; sleep 8; shot 4-lyrics
-adb shell input keyevent KEYCODE_BACK; sleep 2
-adb shell cmd uimode night yes; sleep 4; shot 5-dark
-tap "Следующий трек"; sleep 8; shot 6-next
+tap "Bohemian Rhapsody"; sleep 15; shot 2-mini
+adb shell input tap 300 2145; sleep 3; shot 3-player
+tap "Показать текст"; sleep 10; shot 4-lyrics
+adb shell cmd uimode night yes; sleep 5; shot 5-lyrics-dark
+tap "Показать обложку"; shot 6-player-dark
+tap "Следующий трек"; sleep 6; tap "Следующий трек"; sleep 30; shot 7-third
+tap "Показать текст"; sleep 6; shot 8-third-lyrics
+adb shell input keyevent KEYCODE_BACK; sleep 3; shot 9-library-dark
 adb shell dumpsys media_session > shots/session.txt
 adb logcat -d | grep -E -A15 "FATAL|AndroidRuntime|ExoPlayerImplInternal|MediaSession.*rror" > shots/logcat.txt
 adb shell run-as $P cat files/library.json > shots/library.json
