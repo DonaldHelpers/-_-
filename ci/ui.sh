@@ -11,7 +11,7 @@ for t in "Queen|Bohemian Rhapsody|355" "The Weeknd|Blinding Lights|200" "Кин�
 done
 python3 - <<'PY'
 import json
-rows=[("Bohemian Rhapsody","Queen",355),("Blinding Lights","The Weeknd",200),("Группа крови","Кино",285)]
+rows=[("Bohemian Rhapsody","Queen",355),("The Weeknd - Blinding Lights (muzofond.fm)","Неизвестный исполнитель",200),("Группа крови","Кино",285)]
 json.dump([{"id":f"file:///data/data/com.monoplayer/files/t{i+1}.mp3","audioUrl":f"file:///data/data/com.monoplayer/files/t{i+1}.mp3","title":t,"artist":a,"durationMs":d*1000} for i,(t,a,d) in enumerate(rows)],open("library.json","w"))
 PY
 adb push library.json /data/local/tmp/library.json
@@ -27,14 +27,14 @@ for n in re.findall(r"<node [^>]*>",open("u.xml").read()):
 adb logcat -c
 adb shell am start -W -n $P/.MainActivity
 sleep 25; shot 1-library
-tap "Bohemian Rhapsody"; sleep 15; shot 2-mini
-adb shell input tap 300 2145; sleep 3; shot 3-player
-tap "Показать текст"; sleep 10; shot 4-lyrics
-adb shell cmd uimode night yes; sleep 5; shot 5-lyrics-dark
-tap "Показать обложку"; shot 6-player-dark
-tap "Следующий трек"; sleep 6; tap "Следующий трек"; sleep 30; shot 7-third
-tap "Показать текст"; sleep 6; shot 8-third-lyrics
-adb shell input keyevent KEYCODE_BACK; sleep 3; shot 9-library-dark
+tap "Bohemian Rhapsody"; sleep 12; shot 1b-library
+adb shell input tap 300 2145; sleep 3; shot 2-player
+tap "Текст песни"; sleep 6; shot 3-lyrics
+# начало трека: отсчёт перед первой строкой
+adb shell input keyevent KEYCODE_BACK; sleep 2
+tap "Группа крови"; sleep 12
+adb shell input tap 300 2145; sleep 2
+for i in 01 02 03 04 05 06 07 08 09 10 11 12 13 14 15 16; do shot 4-count$i; sleep 0.5; done
 adb shell dumpsys media_session > shots/session.txt
 adb logcat -d | grep -E -A15 "FATAL|AndroidRuntime|ExoPlayerImplInternal|MediaSession.*rror" > shots/logcat.txt
 adb shell run-as $P cat files/library.json > shots/library.json
