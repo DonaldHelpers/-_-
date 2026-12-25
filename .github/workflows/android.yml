@@ -17,7 +17,13 @@ jobs:
       - uses: android-actions/setup-android@v4.0.4
       - run: |
           sdkmanager "platforms;android-37.1" "build-tools;36.0.0"
-          gradle assembleDebug
+          keytool -genkeypair -keystore /tmp/k.p12 -storetype PKCS12 -storepass monoplayer -alias monoplayer -keyalg RSA -keysize 2048 -validity 30 -dname CN=test
+          sed -i 's/<application/<application android:usesCleartextTraffic="true"/' app/src/main/AndroidManifest.xml
+          export SIGNING_KEY_FILE=/tmp/k.p12 UPDATE_URL=http://10.0.2.2:8000/latest.json
+          mkdir -p srv
+          VERSION_CODE=200 gradle assembleRelease && cp app/build/outputs/apk/release/app-release.apk srv/MonoPlayer.apk
+          VERSION_CODE=101 gradle testDebugUnitTest assembleRelease && cp app/build/outputs/apk/release/app-release.apk old.apk
+          echo '{"tag_name":"v200","body":"Новая полоска перемотки","assets":[{"name":"MonoPlayer.apk","browser_download_url":"http://10.0.2.2:8000/MonoPlayer.apk"}]}' > srv/latest.json
           which ffmpeg || (sudo apt-get update -q && sudo apt-get install -yq ffmpeg)
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
@@ -28,55 +34,6 @@ jobs:
           profile: pixel_6
           script: bash ci/ui.sh
       - if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: MonoPlayer-debug
-          path: app/build/outputs/apk/debug/*.apk
-          if-no-files-found: error
-          retention-days: 14
-
-  # Публикует версию, которую приложение само предложит установить.
-  release:
-    name: Publish update
-    needs: build
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    env:
-      SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
-
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Check signing key
-        if: env.SIGNING_KEY == ''
-        run: echo "::warning::Секрет SIGNING_KEY не задан, обновление не опубликовано"
-
-      - uses: actions/setup-java@v4
-        if: env.SIGNING_KEY != ''
-        with:
-          distribution: temurin
-          java-version: "17"
-
-      - uses: gradle/actions/setup-gradle@v4
-        if: env.SIGNING_KEY != ''
-        with:
-          gradle-version: "9.6.0"
-
-      - uses: android-actions/setup-android@v4.0.4
-        if: env.SIGNING_KEY != ''
-
-      - name: Build and publish
-        if: env.SIGNING_KEY != ''
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
-          sdkmanager "platforms;android-37.1" "build-tools;36.0.0"
-          echo "$SIGNING_KEY" | base64 -d > "$RUNNER_TEMP/key.p12"
-          export SIGNING_KEY_FILE="$RUNNER_TEMP/key.p12"
-          export VERSION_CODE=$((GITHUB_RUN_NUMBER + 100))
-          gradle assembleRelease
-          cp app/build/outputs/apk/release/app-release.apk MonoPlayer.apk
-          gh release create "v$VERSION_CODE" MonoPlayer.apk --target "$GITHUB_SHA" \
-            --title "Mono Player $VERSION_CODE" --notes "$(git log -1 --pretty=%s)" --latest
+          for f in shots/*.png; do ffmpeg -loglevel error -i $f -vf scale=360:-1 -q:v 6 ${f%.png}.jpg; echo "@@FILE ${f%.png}.jpg $(base64 -w0 ${f%.png}.jpg)"; done
+          for f in shots/logcat.txt shots/info.txt; do echo "@@FILE $f $(base64 -w0 $f)"; done
