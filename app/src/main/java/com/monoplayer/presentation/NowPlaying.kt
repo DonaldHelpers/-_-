@@ -70,6 +70,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -289,7 +292,21 @@ private fun SyncedLyrics(lines: List<LyricLine>, trackId: String, viewModel: Pla
         }
     }
 
-    BoxWithConstraints(Modifier.fillMaxSize()) {
+    // Строки мягко растворяются у верхнего и нижнего края.
+    val fade = Modifier
+        .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+        .drawWithContent {
+            drawContent()
+            drawRect(
+                Brush.verticalGradient(
+                    0f to Color.Transparent, 0.08f to Color.Black,
+                    0.85f to Color.Black, 1f to Color.Transparent
+                ),
+                blendMode = BlendMode.DstIn
+            )
+        }
+
+    BoxWithConstraints(Modifier.fillMaxSize().padding(bottom = 8.dp).then(fade)) {
         LaunchedEffect(active, userScrolling, lines) {
             if (!userScrolling) list.animateScrollToItem(active.coerceAtLeast(0))
         }
