@@ -114,8 +114,8 @@ class OnlineLibrary {
         val title = TextTools.cleanTitle(track.title)
 
         val url = "https://musicbrainz.org/ws/2/recording".toHttpUrl().newBuilder()
-            .addQueryParameter("query", "recording:${quote(title)} AND artist:${quote(track.artist)}")
-            .addQueryParameter("limit", "10")
+            .addQueryParameter("query", "recording:${quote(title)} AND artist:${quote(track.artist)} AND status:official")
+            .addQueryParameter("limit", "100")
             .addQueryParameter("fmt", "json")
             .build()
         val body = musicBrainzLock.withLock {
@@ -124,7 +124,8 @@ class OnlineLibrary {
         } ?: return@withContext null
 
         val recordings = JSONObject(String(body)).optJSONArray("recordings") ?: return@withContext null
-        val groups = linkedMapOf<String, Int>()
+        // id релиз-группы -> ключ сортировки "ранг + дата выхода".
+        val groups = mutableMapOf<String, String>()
         for (i in 0 until recordings.length()) {
             val recording = recordings.getJSONObject(i)
             if (recording.optInt("score") < 90) continue
@@ -141,12 +142,18 @@ class OnlineLibrary {
                     else -> 2
                 }
                 val id = group.optString("id")
-                groups[id] = minOf(rank, groups[id] ?: rank)
+                val key = "$rank ${release.optString("date").ifEmpty { "9999" }}"
+                groups[id] = minOf(key, groups[id] ?: key)
             }
         }
 
-        groups.entries.sortedBy { it.value }.take(5).firstNotNullOfOrNull { (id, _) ->
-            get("https://coverartarchive.org/release-group/$id/front-500".toHttpUrl())
+        groups.entries.sortedBy { it.value }.take(8).firstNotNullOfOrNull { (id, _) ->
+            // Сбой на одной картинке не должен отменять остальные варианты.
+            try {
+                get("https://coverartarchive.org/release-group/$id/front-500".toHttpUrl())
+            } catch (_: IOException) {
+                null
+            }
         }
     }
 }
