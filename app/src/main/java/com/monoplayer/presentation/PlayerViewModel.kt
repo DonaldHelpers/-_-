@@ -539,6 +539,16 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun retryLyrics() = loadLyrics(force = true)
+
+    fun setOnlineSearch(enabled: Boolean) {
+        store.onlineSearch = enabled
+        _state.update { it.copy(onlineSearch = enabled) }
+        coversTried.clear()
+        loadLyrics()
+        findCovers()
+    }
+
     // --- Воспроизведение ---
 
     private fun toMediaItem(track: Track): MediaItem =
