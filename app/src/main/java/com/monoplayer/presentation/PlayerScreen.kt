@@ -85,6 +85,12 @@ fun PlayerScreen(viewModel: PlayerViewModel = viewModel()) {
         if (it.isNotEmpty()) viewModel.importUris(it)
     }
 
+    var coverTarget by rememberSaveable { mutableStateOf<String?>(null) }
+    val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { image ->
+        val id = coverTarget
+        if (image != null && id != null) viewModel.setCover(id, image)
+    }
+
     state.message?.let { message ->
         LaunchedEffect(message) {
             delay(3000)
@@ -100,6 +106,10 @@ fun PlayerScreen(viewModel: PlayerViewModel = viewModel()) {
                 state = state,
                 viewModel = viewModel,
                 onAdd = { picker.launch(arrayOf("audio/*")) },
+                onPickCover = {
+                    coverTarget = it
+                    imagePicker.launch("image/*")
+                },
                 modifier = Modifier.weight(1f)
             )
             AnimatedVisibility(
@@ -138,6 +148,7 @@ private fun Library(
     state: PlayerState,
     viewModel: PlayerViewModel,
     onAdd: () -> Unit,
+    onPickCover: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     var query by rememberSaveable { mutableStateOf("") }
@@ -170,6 +181,13 @@ private fun Library(
                         text = { Text("Тексты и обложки из сети") },
                         trailingIcon = { Switch(checked = state.onlineSearch, onCheckedChange = null) },
                         onClick = { viewModel.setOnlineSearch(!state.onlineSearch) }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Найти обложки заново") },
+                        onClick = {
+                            menu = false
+                            viewModel.findCoversAgain()
+                        }
                     )
                 }
             }
@@ -222,6 +240,7 @@ private fun Library(
                     isCurrent = track.id == state.currentId,
                     isPlaying = state.isPlaying,
                     viewModel = viewModel,
+                    onPickCover = onPickCover,
                     modifier = Modifier.animateItem()
                 )
             }
@@ -256,6 +275,7 @@ private fun TrackRow(
     isCurrent: Boolean,
     isPlaying: Boolean,
     viewModel: PlayerViewModel,
+    onPickCover: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     var menu by remember { mutableStateOf(false) }
@@ -311,6 +331,13 @@ private fun TrackRow(
                     onClick = {
                         menu = false
                         viewModel.toggleFavorite(track.id)
+                    }
+                )
+                DropdownMenuItem(
+                    text = { Text("Выбрать обложку") },
+                    onClick = {
+                        menu = false
+                        onPickCover(track.id)
                     }
                 )
                 DropdownMenuItem(

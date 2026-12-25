@@ -6,7 +6,7 @@ import java.io.File
 
 class LyricsCache(context: Context) {
 
-    private val folder = File(context.filesDir, "lyrics").apply { mkdirs() }
+    private val folder = File(context.filesDir, "lyrics2").apply { mkdirs() }
 
     private fun file(trackId: String) = File(folder, cacheName(trackId) + ".json")
 
