@@ -34,7 +34,9 @@ tap "Текст песни"; sleep 6; shot 3-lyrics
 adb shell input keyevent KEYCODE_BACK; sleep 2
 tap "Группа крови"; sleep 12
 adb shell input tap 300 2145; sleep 2
-for i in 01 02 03 04 05 06 07 08 09 10 11 12 13 14 15 16; do shot 4-count$i; sleep 0.5; done
+tap "Предыдущий трек"
+for i in $(seq -w 1 40); do shot 4-count$i; sleep 0.4; done
+tap "Текст песни"; sleep 3; shot 5-lyrics
 adb shell dumpsys media_session > shots/session.txt
 adb logcat -d | grep -E -A15 "FATAL|AndroidRuntime|ExoPlayerImplInternal|MediaSession.*rror" > shots/logcat.txt
 adb shell run-as $P cat files/library.json > shots/library.json
