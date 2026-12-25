@@ -103,8 +103,14 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         override fun onEvents(player: Player, events: Player.Events) = sync(player)
 
         override fun onPlayerError(error: PlaybackException) {
-            val title = _state.value.currentTrack?.title ?: "трек"
-            showMessage("Не удалось воспроизвести «$title»")
+            val track = _state.value.currentTrack
+            val title = track?.title ?: "трек"
+            showMessage(
+                if (track != null && !canRead(track))
+                    "Нет доступа к файлу «$title». Добавь папку с музыкой заново (меню ⋮)."
+                else
+                    "Не играет «$title»: ${error.errorCodeName}"
+            )
         }
     }
 
@@ -238,13 +244,38 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     // --- Библиотека ---
 
+    private fun canRead(track: Track): Boolean = runCatching {
+        app.contentResolver.openInputStream(Uri.parse(track.audioUrl))?.use { true } == true
+    }.getOrDefault(false)
+
+    /**
+     * Убирает треки, файлы которых больше не открываются, чтобы повторное добавление их вернуло.
+     * Возвращает адреса и названия тех из них, что были в избранном.
+     */
+    private suspend fun dropUnreadable(): Set<String> {
+        val dead = withContext(Dispatchers.IO) { _state.value.tracks.filterNot(::canRead) }
+        if (dead.isEmpty()) return emptySet()
+        val ids = dead.map { it.id }.toSet()
+        controller?.clearMediaItems()
+        _state.update { state -> state.copy(tracks = state.tracks.filterNot { it.id in ids }) }
+        persist()
+        return dead.filter { it.isFavorite }.flatMap { listOf(it.id, it.title) }.toSet()
+    }
+
     fun importUris(uris: List<Uri>) {
         viewModelScope.launch {
+            // Заново выданный доступ действует сразу, поэтому проверяем после него.
+            uris.forEach {
+                runCatching {
+                    app.contentResolver.takePersistableUriPermission(it, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+            }
+            val favorites = dropUnreadable()
             val known = _state.value.tracks.map { it.id }.toSet()
             val imported = withContext(Dispatchers.IO) {
                 uris.distinct().filter { it.toString() !in known }.mapNotNull(::readTrack)
             }
-            addTracks(imported)
+            addTracks(imported.map { it.copy(isFavorite = it.id in favorites || it.title in favorites) })
         }
     }
 
@@ -255,6 +286,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         }
         showMessage("Читаем папку…")
         viewModelScope.launch {
+            val favorites = dropUnreadable()
             val tracks = _state.value.tracks
             val known = tracks.map { it.id }.toSet()
             // Тот же файл, добавленный раньше по одному, имеет другой адрес.
@@ -271,7 +303,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                         lyricsCache.write(track.id, FoundLyrics(synced = lrc))
                         withLyrics++
                     }
-                    track
+                    track.copy(isFavorite = track.id in favorites || track.title in favorites)
                 }
             }
             addTracks(imported)
