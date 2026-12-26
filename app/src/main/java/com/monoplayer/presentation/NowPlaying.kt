@@ -8,6 +8,10 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -114,6 +118,16 @@ fun NowPlaying(state: PlayerState, viewModel: PlayerViewModel, onClose: () -> Un
 
     val background = MaterialTheme.colorScheme.background
     val backdrop = rememberGlassBackdrop()
+    val coverMotion = rememberInfiniteTransition(label = "coverBackgroundMotion")
+    val backgroundScale by coverMotion.animateFloat(
+        initialValue = 1.025f,
+        targetValue = 1.065f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 22000, easing = LinearEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "backgroundScale"
+    )
 
     // Пока читаем текст, экран не гаснет.
     val view = LocalView.current
@@ -140,7 +154,13 @@ fun NowPlaying(state: PlayerState, viewModel: PlayerViewModel, onClose: () -> Un
                     contentScale = ContentScale.Crop,
                     colorFilter = ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) }),
                     alpha = 0.55f,
-                    modifier = Modifier.fillMaxSize().blur(7.dp)
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            scaleX = backgroundScale
+                            scaleY = backgroundScale
+                        }
+                        .blur(7.dp)
                 )
             }
         }
@@ -296,16 +316,7 @@ private fun LyricsPage(lyrics: LyricsState, trackId: String, viewModel: PlayerVi
                     )
                 }
                 Box(Modifier.weight(1f)) { SyncedLyrics(current.lines, trackId, viewModel) }
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    TextButton(onClick = { viewModel.shiftLyrics(-500) }) { Text("Раньше") }
-                    Text(
-                        (if (current.offsetMs > 0) "+" else "") + "%.1f с".format(current.offsetMs / 1000f),
-                        style = MaterialTheme.typography.labelMedium
-                    )
-                    TextButton(onClick = { viewModel.shiftLyrics(500) }) { Text("Позже") }
-                    Spacer(Modifier.weight(1f))
-                    TextButton(onClick = pickLrc) { Text(".lrc") }
-                }
+
             }
             is LyricsState.Plain -> Column(Modifier.fillMaxSize()) {
                 Text(
@@ -314,7 +325,7 @@ private fun LyricsPage(lyrics: LyricsState, trackId: String, viewModel: PlayerVi
                     modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())
                 )
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    TextButton(onClick = pickLrc) { Text("Выбрать .lrc") }
+                    TextButton(onClick = pickLrc) { Text("Добавить текст") }
                 }
             }
             else -> Column(
