@@ -169,14 +169,14 @@ class TvModel(context: Context) {
         } else {
             syncPosition(json.optLong("positionMs"))
         }
-        setPlaying(json.optBoolean("playing"))
+        applyPlaying(json.optBoolean("playing"))
     }
 
     private fun applyTick(json: JSONObject) {
         if (json.optString("key") != loadedKey) return
         durationMs = json.optLong("durationMs", durationMs)
         syncPosition(json.optLong("positionMs"))
-        setPlaying(json.optBoolean("playing"))
+        applyPlaying(json.optBoolean("playing"))
     }
 
     /** Если ТВ отстал от телефона больше чем на полторы секунды, перематываем. */
@@ -185,7 +185,7 @@ class TvModel(context: Context) {
         positionMs = position
     }
 
-    private fun setPlaying(value: Boolean) {
+    private fun applyPlaying(value: Boolean) {
         if (value && !player.isPlaying) player.play()
         if (!value && player.isPlaying) player.pause()
         playing = value
