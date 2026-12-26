@@ -3,6 +3,7 @@ package com.monoplayer.tv
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
+import androidx.activity.viewModels
 import androidx.activity.compose.setContent
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
@@ -10,12 +11,12 @@ import androidx.compose.ui.graphics.Color
 
 class MainActivity : ComponentActivity() {
 
-    private lateinit var model: TvModel
+    // Переживает пересоздание окна, поэтому сервер и плеер не запускаются дважды.
+    private val model: TvModel by viewModels()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        model = TvModel(this)
         model.start()
         model.startClock()
         setContent {
@@ -42,10 +43,5 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         model.pauseForBackground()
         super.onStop()
-    }
-
-    override fun onDestroy() {
-        model.stop()
-        super.onDestroy()
     }
 }

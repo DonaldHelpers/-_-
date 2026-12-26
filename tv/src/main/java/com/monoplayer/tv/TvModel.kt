@@ -1,6 +1,6 @@
 package com.monoplayer.tv
 
-import android.content.Context
+import android.app.Application
 import android.graphics.Bitmap
 import android.graphics.Color
 import androidx.compose.runtime.getValue
@@ -8,6 +8,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.AndroidViewModel
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -28,6 +29,7 @@ import io.ktor.server.routing.routing
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -66,9 +68,9 @@ sealed interface Lyrics {
  * Токен и адрес телефона сохраняются, поэтому после перезапуска ТВ подключается сам.
  * Фоновое воспроизведение выключено: когда приложение свёрнуто, звук останавливается.
  */
-class TvModel(context: Context) {
+class TvModel(context: Application) : AndroidViewModel(context) {
 
-    private val prefs = context.getSharedPreferences("tv", Context.MODE_PRIVATE)
+    private val prefs = context.getSharedPreferences("tv", Application.MODE_PRIVATE)
 
     val token: String = prefs.getString("token", null) ?: ByteArray(16).also { SecureRandom().nextBytes(it) }
         .joinToString("") { "%02x".format(it) }
@@ -122,11 +124,12 @@ class TvModel(context: Context) {
     var actionCount by mutableIntStateOf(0)
         private set
 
-    private val updater = Updater(context.applicationContext)
+    private val updater = Updater(context)
     private var downloading = false
     private val main = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val lyricCache = mutableMapOf<String, Lyrics>()
     private var server: EmbeddedServer<*, *>? = null
+    private var started = false
     private var clock: kotlinx.coroutines.Job? = null
 
     init {
@@ -155,34 +158,43 @@ class TvModel(context: Context) {
 
     /** Сервер поднимается в фоне, чтобы первый экран показывался сразу. */
     fun start() {
-        if (server != null) return
+        if (started) return
+        started = true
         main.launch {
-            withContext(Dispatchers.IO) {
-                server = embeddedServer(CIO, port = TV_PORT, host = "0.0.0.0") {
-                    routing {
-                        post("/pair") {
-                            val body = runCatching { JSONObject(call.receiveText()) }.getOrNull()
-                            if (body == null || body.optString("token") != token) {
-                                call.respond(HttpStatusCode.Forbidden)
-                                return@post
-                            }
-                            val link = PhoneLink(body.optString("ip"), body.optInt("port", PHONE_PORT), body.optString("name"))
-                            call.respond(HttpStatusCode.OK)
-                            main.launch { onPaired(link) }
-                        }
-                    }
-                }.start(wait = false)
+            // Порт может ещё освобождаться после прошлого запуска: пробуем несколько раз.
+            for (attempt in 1..10) {
+                server = withContext(Dispatchers.IO) { runCatching { startServer() }.getOrNull() }
+                if (server != null) break
+                delay(500)
             }
+            if (server == null) status = "Не удалось открыть порт $TV_PORT. Перезапустите приложение."
             reconnectSaved()
         }
     }
+
+    private fun startServer(): EmbeddedServer<*, *> =
+        embeddedServer(CIO, port = TV_PORT, host = "0.0.0.0") {
+            routing {
+                post("/pair") {
+                    val body = runCatching { JSONObject(call.receiveText()) }.getOrNull()
+                    if (body == null || body.optString("token") != token) {
+                        call.respond(HttpStatusCode.Forbidden)
+                        return@post
+                    }
+                    val link = PhoneLink(body.optString("ip"), body.optInt("port", PHONE_PORT), body.optString("name"))
+                    call.respond(HttpStatusCode.OK)
+                    main.launch { onPaired(link) }
+                }
+            }
+        }.also { it.start(wait = false) }
 
     /** Звук останавливается, когда приложение свёрнуто. */
     fun pauseForBackground() {
         if (player.isPlaying) player.pause()
     }
 
-    fun stop() {
+    override fun onCleared() {
+        main.cancel()
         clock?.cancel()
         server?.stop(0, 200)
         server = null
