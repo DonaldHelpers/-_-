@@ -13,6 +13,7 @@ import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.qrcode.QRCodeWriter
@@ -60,12 +61,16 @@ sealed interface Lyrics {
 
 /**
  * ТВ — самостоятельный плеер. Телефон даёт только список песен, файлы, обложки и текст.
- * Очередь, пауза, перемотка и выбор песни работают здесь, с пульта.
+ * Токен и адрес телефона сохраняются, поэтому после перезапуска ТВ подключается сам.
+ * Фоновое воспроизведение выключено: когда приложение свёрнуто, звук останавливается.
  */
 class TvModel(context: Context) {
 
-    val token: String = ByteArray(16).also { SecureRandom().nextBytes(it) }
+    private val prefs = context.getSharedPreferences("tv", Context.MODE_PRIVATE)
+
+    val token: String = prefs.getString("token", null) ?: ByteArray(16).also { SecureRandom().nextBytes(it) }
         .joinToString("") { "%02x".format(it) }
+        .also { prefs.edit().putString("token", it).apply() }
     val ip: String? = localAddress()
     val pairingText: String = "monoplayer://pair?v=$PROTOCOL&ip=${ip ?: "0.0.0.0"}&port=$TV_PORT&token=$token"
 
@@ -78,6 +83,12 @@ class TvModel(context: Context) {
             true
         )
         .setHandleAudioBecomingNoisy(true)
+        // Слабому ТВ не нужно держать в памяти много музыки впереди.
+        .setLoadControl(
+            DefaultLoadControl.Builder()
+                .setBufferDurationsMs(3_000, 10_000, 1_000, 2_000)
+                .build()
+        )
         .build()
 
     var phone by mutableStateOf<PhoneLink?>(null)
@@ -107,6 +118,7 @@ class TvModel(context: Context) {
     private val main = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val lyricCache = mutableMapOf<String, Lyrics>()
     private var server: EmbeddedServer<*, *>? = null
+    private var clock: kotlinx.coroutines.Job? = null
 
     init {
         player.repeatMode = Player.REPEAT_MODE_ALL
@@ -122,34 +134,38 @@ class TvModel(context: Context) {
         })
     }
 
+    /** Сервер поднимается в фоне, чтобы первый экран показывался сразу. */
     fun start() {
         if (server != null) return
-        server = embeddedServer(CIO, port = TV_PORT, host = "0.0.0.0") {
-            routing {
-                post("/pair") {
-                    val body = runCatching { JSONObject(call.receiveText()) }.getOrNull()
-                    if (body == null || body.optString("token") != token) {
-                        call.respond(HttpStatusCode.Forbidden)
-                        return@post
-                    }
-                    val link = PhoneLink(body.optString("ip"), body.optInt("port", PHONE_PORT), body.optString("name"))
-                    call.respond(HttpStatusCode.OK)
-                    main.launch { onPaired(link) }
-                }
-            }
-        }.start(wait = false)
-        // Позиция для экрана обновляется четыре раза в секунду.
         main.launch {
-            while (isActive) {
-                if (player.isPlaying) positionMs = player.currentPosition
-                if (player.duration > 0) durationMs = player.duration
-                delay(250)
+            withContext(Dispatchers.IO) {
+                server = embeddedServer(CIO, port = TV_PORT, host = "0.0.0.0") {
+                    routing {
+                        post("/pair") {
+                            val body = runCatching { JSONObject(call.receiveText()) }.getOrNull()
+                            if (body == null || body.optString("token") != token) {
+                                call.respond(HttpStatusCode.Forbidden)
+                                return@post
+                            }
+                            val link = PhoneLink(body.optString("ip"), body.optInt("port", PHONE_PORT), body.optString("name"))
+                            call.respond(HttpStatusCode.OK)
+                            main.launch { onPaired(link) }
+                        }
+                    }
+                }.start(wait = false)
             }
+            reconnectSaved()
         }
     }
 
+    /** Звук останавливается, когда приложение свёрнуто. */
+    fun pauseForBackground() {
+        if (player.isPlaying) player.pause()
+    }
+
     fun stop() {
-        server?.stop(0, 500)
+        clock?.cancel()
+        server?.stop(0, 200)
         server = null
         player.release()
     }
@@ -209,12 +225,22 @@ class TvModel(context: Context) {
         actionCount += 1
     }
 
-    private suspend fun onPaired(link: PhoneLink) {
+    private suspend fun reconnectSaved() {
+        val ip = prefs.getString("ip", null) ?: return
+        val link = PhoneLink(ip, prefs.getInt("port", PHONE_PORT), prefs.getString("name", "") ?: "")
+        status = "Подключаем ${link.name.ifEmpty { "телефон" }}…"
+        onPaired(link, remember = false)
+    }
+
+    private suspend fun onPaired(link: PhoneLink, remember: Boolean = true) {
         status = "Загружаем список песен…"
         val list = withContext(Dispatchers.IO) { runCatching { fetchLibrary(link) }.getOrNull() }
         if (list == null) {
             status = "Не удалось получить песни с телефона. Проверь Wi-Fi и подключи ТВ снова."
             return
+        }
+        if (remember) {
+            prefs.edit().putString("ip", link.ip).putInt("port", link.port).putString("name", link.name).apply()
         }
         phone = link
         songs = list
@@ -236,6 +262,18 @@ class TvModel(context: Context) {
             }
             lyricCache[key] = result
             if (songs.getOrNull(current)?.key == key) lyrics = result
+        }
+    }
+
+    /** Позицию обновляем раз в полсекунды: на слабом ТВ каждый кадр дорог. */
+    fun startClock() {
+        if (clock != null) return
+        clock = main.launch {
+            while (isActive) {
+                if (player.isPlaying) positionMs = player.currentPosition
+                if (player.duration > 0) durationMs = player.duration
+                delay(500)
+            }
         }
     }
 
@@ -280,7 +318,7 @@ private fun read(address: String): String {
     return connection.inputStream.bufferedReader().use { it.readText() }
 }
 
-/** QR-код с белым фоном для экрана подключения. */
+/** QR-код с белым фоном; строится в фоне, потому что на слабом ТВ это заметно. */
 fun qrBitmap(text: String, size: Int): Bitmap {
     val matrix = QRCodeWriter().encode(text, BarcodeFormat.QR_CODE, size, size)
     val pixels = IntArray(size * size) { i ->
