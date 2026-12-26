@@ -30,4 +30,5 @@ jobs:
       - if: always()
         run: |
           for f in shots/*.png; do ffmpeg -loglevel error -i $f -vf scale=360:-1 -q:v 6 ${f%.png}.jpg; echo "@@FILE ${f%.png}.jpg $(base64 -w0 ${f%.png}.jpg)"; done
+          echo "@@FILE shots/audio.txt $(base64 -w0 shots/audio.txt)"
           echo "@@FILE shots/logcat.txt $(base64 -w0 shots/logcat.txt)"

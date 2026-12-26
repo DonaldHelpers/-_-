@@ -37,5 +37,10 @@ adb shell input swipe $1 $2 $1 $2 5000 & sleep 2; shot 3b-press; wait; sleep 6; 
 tap "Показать обложку"
 adb shell cmd uimode night no; sleep 6; shot 5-light
 adb shell input keyevent KEYCODE_BACK; sleep 3; shot 6-library-light
+adb shell input tap 1020 200; sleep 2
+tap "Эквалайзер"; sleep 4; shot 7-eq
+tap "Рок"; sleep 2; shot 8-eq-on
+tap "Закрыть эквалайзер"; sleep 4; shot 9-playing
+adb logcat -d | grep -iE "ExoPlayerImplInternal|AudioSink|Playback error" > shots/audio.txt
 adb logcat -d | grep -E -A20 "FATAL EXCEPTION" > shots/logcat.txt
 true
