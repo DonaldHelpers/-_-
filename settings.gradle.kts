@@ -18,3 +18,4 @@ dependencyResolutionManagement {
 
 rootProject.name = "MonoPlayer"
 include(":app")
+include(":tv")

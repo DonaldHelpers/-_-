@@ -40,7 +40,8 @@ class Updater(private val context: Context) {
             val assets = json.getJSONArray("assets")
             val apk = (0 until assets.length())
                 .map { assets.getJSONObject(it) }
-                .firstOrNull { it.getString("name").endsWith(".apk") }
+                // В релизе есть и APK для ТВ, нужен именно телефонный.
+                .firstOrNull { it.getString("name") == "MonoPlayer.apk" }
                 ?.getString("browser_download_url")
             val notes = if (json.isNull("body")) "" else json.getString("body")
             Release.newer(json.getString("tag_name"), apk, notes, BuildConfig.VERSION_CODE)

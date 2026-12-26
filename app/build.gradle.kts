@@ -77,6 +77,15 @@ dependencies {
     implementation("androidx.media3:media3-ui:1.11.1")
 
     implementation("com.squareup.okhttp3:okhttp:5.3.0")
+    // Телефон раздаёт файлы и обложки ТВ по HTTP.
+    implementation("io.ktor:ktor-server-cio:3.1.3")
+    implementation("io.ktor:ktor-server-partial-content:3.1.3")
+    // Сканер QR-кода с ТВ.
+    implementation("androidx.camera:camera-core:1.4.2")
+    implementation("androidx.camera:camera-camera2:1.4.2")
+    implementation("androidx.camera:camera-lifecycle:1.4.2")
+    implementation("androidx.camera:camera-view:1.4.2")
+    implementation("com.google.mlkit:barcode-scanning:17.3.0")
     implementation("io.coil-kt.coil3:coil-compose:3.3.0")
 
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
