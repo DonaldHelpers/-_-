@@ -16,6 +16,7 @@ import com.google.common.util.concurrent.ListenableFuture
 import com.monoplayer.MainActivity
 import com.monoplayer.data.LibraryStore
 import com.monoplayer.data.toMediaItem
+import com.monoplayer.link.Cast
 import com.monoplayer.widget.PlayerWidget
 
 class PlaybackService : MediaSessionService() {
@@ -54,9 +55,11 @@ class PlaybackService : MediaSessionService() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
 
+        Cast.attach(player)
         player.addListener(object : Player.Listener {
             override fun onEvents(player: Player, events: Player.Events) {
                 PlayerWidget.show(this@PlaybackService, player)
+                Cast.onPlayerEvents()
             }
         })
 
@@ -78,6 +81,7 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        Cast.detach()
         mediaSession?.run {
             player.release()
             release()

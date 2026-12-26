@@ -67,6 +67,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import com.monoplayer.link.Cast
+import com.monoplayer.link.TvPairing
+import android.widget.Toast
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
@@ -88,6 +92,8 @@ fun PlayerScreen(viewModel: PlayerViewModel = viewModel()) {
     var expanded by rememberSaveable { mutableStateOf(false) }
     var showEqualizer by rememberSaveable { mutableStateOf(false) }
     var showSettings by rememberSaveable { mutableStateOf(false) }
+    var showScan by rememberSaveable { mutableStateOf(false) }
+    val context = LocalContext.current
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) {
         if (it.isNotEmpty()) viewModel.importUris(it)
@@ -130,6 +136,7 @@ fun PlayerScreen(viewModel: PlayerViewModel = viewModel()) {
                 onAddFolder = { folderPicker.launch(null) },
                 onEqualizer = { showEqualizer = true },
                 onSettings = { showSettings = true },
+                onCast = { showScan = true },
                 onPickCover = {
                     coverTarget = it
                     imagePicker.launch("image/*")
@@ -169,6 +176,18 @@ fun PlayerScreen(viewModel: PlayerViewModel = viewModel()) {
             EqualizerSettingsDialog(onDismiss = { showEqualizer = false })
         }
 
+        if (showScan) {
+            ScanScreen(
+                onFound = { pairing ->
+                    showScan = false
+                    if (!Cast.start(context, pairing)) {
+                        Toast.makeText(context, "Не удалось подключиться к ТВ", Toast.LENGTH_SHORT).show()
+                    }
+                },
+                onClose = { showScan = false }
+            )
+        }
+
         state.message?.let {
             Snackbar(
                 modifier = Modifier
@@ -188,6 +207,7 @@ private fun Library(
     onAddFolder: () -> Unit,
     onEqualizer: () -> Unit,
     onSettings: () -> Unit,
+    onCast: () -> Unit,
     onPickCover: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -229,6 +249,13 @@ private fun Library(
                         onClick = {
                             menu = false
                             onAddFolder()
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text(if (Cast.connected) "Отключить ТВ" else "Подключить ТВ") },
+                        onClick = {
+                            menu = false
+                            if (Cast.connected) Cast.stop() else onCast()
                         }
                     )
                     DropdownMenuItem(
