@@ -30,10 +30,10 @@ fun Segmented(options: List<String>, selected: Int, onSelect: (Int) -> Unit, mod
     val ink = MaterialTheme.colorScheme.onSurface
     BoxWithConstraints(
         modifier
-            .height(44.dp)
+            .height(38.dp)
             .clip(CircleShape)
             .background(ink.copy(alpha = 0.07f))
-            .padding(4.dp)
+            .padding(3.dp)
     ) {
         val cell = maxWidth / options.size
         val start by animateDpAsState(cell * selected, spring(dampingRatio = 0.6f, stiffness = 400f), label = "drop")

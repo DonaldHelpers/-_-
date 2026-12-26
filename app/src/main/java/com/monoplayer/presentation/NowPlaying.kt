@@ -139,8 +139,8 @@ fun NowPlaying(state: PlayerState, viewModel: PlayerViewModel, onClose: () -> Un
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
                     colorFilter = ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) }),
-                    alpha = 0.5f,
-                    modifier = Modifier.fillMaxSize().blur(24.dp)
+                    alpha = 0.55f,
+                    modifier = Modifier.fillMaxSize().blur(7.dp)
                 )
             }
         }
@@ -153,7 +153,7 @@ fun NowPlaying(state: PlayerState, viewModel: PlayerViewModel, onClose: () -> Un
             .padding(horizontal = 24.dp)
     ) {
         Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            GlassButton(backdrop, onClose, Modifier.size(48.dp)) {
+            GlassButton(backdrop, onClose, Modifier.size(40.dp)) {
                 Icon(Icons.Rounded.KeyboardArrowDown, "Свернуть")
             }
             Text(
@@ -163,7 +163,7 @@ fun NowPlaying(state: PlayerState, viewModel: PlayerViewModel, onClose: () -> Un
                 modifier = Modifier.weight(1f)
             )
             // Уравновешивает кнопку слева, чтобы заголовок был по центру.
-            Spacer(Modifier.size(48.dp))
+            Spacer(Modifier.size(40.dp))
         }
 
         Crossfade(showLyrics, Modifier.weight(1f).fillMaxWidth(), label = "page") { lyrics ->
@@ -202,14 +202,14 @@ fun NowPlaying(state: PlayerState, viewModel: PlayerViewModel, onClose: () -> Un
         GlassButton(
             backdrop,
             { showLyrics = !showLyrics },
-            Modifier.fillMaxWidth().padding(top = 16.dp, bottom = 12.dp).height(60.dp)
+            Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 12.dp).height(48.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Rounded.Lyrics, null)
+                Icon(Icons.Rounded.Lyrics, null, Modifier.size(20.dp))
                 Spacer(Modifier.size(10.dp))
                 Text(
                     if (showLyrics) "Показать обложку" else "Текст песни",
-                    style = MaterialTheme.typography.titleMedium,
+                    style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold
                 )
             }
@@ -227,7 +227,7 @@ private fun ArtworkPage(track: Track, state: PlayerState, viewModel: PlayerViewM
     )
 
     BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        val side = min(maxWidth, maxHeight) - 16.dp
+        val side = min(maxWidth, maxHeight) * 0.88f
         var drag by remember { mutableFloatStateOf(0f) }
 
         AnimatedContent(
@@ -560,14 +560,14 @@ private fun Controls(state: PlayerState, viewModel: PlayerViewModel, backdrop: G
         IconButton(onClick = viewModel::toggleShuffle) {
             Icon(Icons.Rounded.Shuffle, "Перемешать", tint = if (state.shuffleEnabled) active else idle)
         }
-        GlassButton(backdrop, viewModel::previous, Modifier.size(62.dp)) {
-            Icon(Icons.Rounded.SkipPrevious, "Предыдущий трек", Modifier.size(36.dp))
+        GlassButton(backdrop, viewModel::previous, Modifier.size(34.dp)) {
+            Icon(Icons.Rounded.SkipPrevious, "Предыдущий трек", Modifier.size(20.dp))
         }
-        GlassButton(backdrop, viewModel::togglePlayPause, Modifier.size(84.dp)) {
-            PlayPauseIcon(state.isPlaying, MaterialTheme.colorScheme.onSurface, 46.dp)
+        GlassButton(backdrop, viewModel::togglePlayPause, Modifier.size(42.dp)) {
+            PlayPauseIcon(state.isPlaying, MaterialTheme.colorScheme.onSurface, 24.dp)
         }
-        GlassButton(backdrop, viewModel::next, Modifier.size(62.dp)) {
-            Icon(Icons.Rounded.SkipNext, "Следующий трек", Modifier.size(36.dp))
+        GlassButton(backdrop, viewModel::next, Modifier.size(34.dp)) {
+            Icon(Icons.Rounded.SkipNext, "Следующий трек", Modifier.size(20.dp))
         }
         IconButton(onClick = viewModel::cycleRepeatMode) {
             Icon(

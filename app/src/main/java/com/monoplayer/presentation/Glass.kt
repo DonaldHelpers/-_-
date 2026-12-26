@@ -64,12 +64,19 @@ fun Modifier.glassSource(backdrop: GlassBackdrop): Modifier =
             drawLayer(backdrop.layer)
         }
 
-/** Преломление у краёв, как у выпуклой линзы. */
+/**
+ * Оптика выпуклой капли: к краю лучи отклоняются всё сильнее и сжимают фон,
+ * середина чуть увеличивает, под пальцем вздувается линза. Блики считаются
+ * по нормали поверхности и поворачиваются за пальцем.
+ */
 private const val LENS = """
 uniform shader content;
 uniform float2 size;
 uniform float radius;
 uniform float depth;
+uniform float line;
+uniform float2 touch;
+uniform float press;
 
 float box(float2 p) {
     float2 q = abs(p) - (size * 0.5 - radius);
@@ -78,13 +85,33 @@ float box(float2 p) {
 
 half4 main(float2 coord) {
     float2 p = coord - size * 0.5;
-    float edge = clamp(1.0 + box(p) / depth, 0.0, 1.0);
+    float inside = max(-box(p), 0.0);
     float2 normal = float2(
         box(p + float2(1.0, 0.0)) - box(p - float2(1.0, 0.0)),
         box(p + float2(0.0, 1.0)) - box(p - float2(0.0, 1.0))
     );
     normal = normal / max(length(normal), 0.001);
-    return content.eval(coord - normal * edge * edge * depth);
+    float bend = 1.0 - clamp(inside / depth, 0.0, 1.0);
+
+    float2 point = size * 0.5 + p * 0.92 - normal * bend * bend * depth * 1.7;
+    float2 away = coord - touch;
+    float reach = max(min(size.x, size.y) * 0.6, depth * 2.0);
+    float near = exp(-dot(away, away) / (reach * reach)) * press;
+    point -= away * near * 0.3;
+    half4 color = content.eval(clamp(point, float2(0.5), size - 0.5));
+
+    float2 toTouch = touch - size * 0.5;
+    float2 light = normalize(mix(float2(-0.55, -0.83), toTouch / max(length(toTouch), 1.0), press * 0.8));
+    float facing = dot(normal, light);
+    float edge = 1.0 - smoothstep(0.0, line * 2.0, inside);
+    float sharp = edge * (0.18 + 0.95 * pow(abs(facing), 3.0));
+    float soft = bend * bend * bend * pow(max(facing, 0.0), 2.0) * 0.35;
+    float shade = bend * bend * pow(max(-facing, 0.0), 2.0) * 0.18;
+    float glow = near * 0.45;
+
+    color.rgb *= half(1.0 - shade);
+    color.rgb += half3(half(sharp + soft + glow));
+    return min(color, half4(1.0));
 }
 """
 
@@ -92,10 +119,22 @@ half4 main(float2 coord) {
 private class Lens {
     private val shader = RuntimeShader(LENS)
 
-    fun effect(width: Float, height: Float, radius: Float, depth: Float, blur: Float): RenderEffect {
+    fun effect(
+        width: Float,
+        height: Float,
+        radius: Float,
+        depth: Float,
+        line: Float,
+        touch: Offset,
+        press: Float,
+        blur: Float
+    ): RenderEffect {
         shader.setFloatUniform("size", width, height)
         shader.setFloatUniform("radius", radius)
         shader.setFloatUniform("depth", depth)
+        shader.setFloatUniform("line", line)
+        shader.setFloatUniform("touch", touch.x, touch.y)
+        shader.setFloatUniform("press", press)
         return RenderEffect.createChainEffect(
             RenderEffect.createRuntimeShaderEffect(shader, "content"),
             RenderEffect.createBlurEffect(blur, blur, Shader.TileMode.CLAMP)
@@ -108,12 +147,12 @@ private fun blurEffect(blur: Float): RenderEffect =
     RenderEffect.createBlurEffect(blur, blur, Shader.TileMode.CLAMP)
 
 /**
- * Жидкое стекло: размытие и преломление фона, блик по краю; при касании
+ * Жидкое стекло: преломление фона и блики по форме капли; при касании
  * элемент слегка растёт, тянется за пальцем и подсвечивается под ним.
  * На Android 12 без преломления, на более старых просто полупрозрачная плашка.
  */
 @Composable
-fun Modifier.glass(backdrop: GlassBackdrop?, corner: Dp): Modifier {
+fun Modifier.glass(backdrop: GlassBackdrop?, corner: Dp, frost: Dp = 1.5.dp): Modifier {
     val dark = isSystemInDarkTheme()
     val glassLayer = rememberGraphicsLayer()
     val scope = rememberCoroutineScope()
@@ -160,36 +199,42 @@ fun Modifier.glass(backdrop: GlassBackdrop?, corner: Dp): Modifier {
         .clip(RoundedCornerShape(corner))
         .drawWithContent {
             val radius = minOf(corner.toPx(), size.minDimension / 2)
+            var refracted = false
+            val glow = press.value.coerceIn(0f, 1f)
             if (backdrop != null && Build.VERSION.SDK_INT >= 31 && size.minDimension >= 1f) {
                 glassLayer.record {
                     translate(backdrop.position.x - position.x, backdrop.position.y - position.y) {
                         drawLayer(backdrop.layer)
                     }
                 }
-                val blur = 6.dp.toPx()
+                val blur = frost.toPx()
                 glassLayer.renderEffect = if (Build.VERSION.SDK_INT >= 33 && lens is Lens) {
-                    val depth = minOf(18.dp.toPx(), size.minDimension / 3)
-                    lens.effect(size.width, size.height, radius, depth, blur).asComposeRenderEffect()
+                    refracted = true
+                    val depth = minOf(24.dp.toPx(), size.minDimension * 0.42f)
+                    lens.effect(size.width, size.height, radius, depth, 1.dp.toPx(), finger, glow, blur)
+                        .asComposeRenderEffect()
                 } else {
-                    blurEffect(blur).asComposeRenderEffect()
+                    blurEffect(maxOf(blur, 8.dp.toPx())).asComposeRenderEffect()
                 }
                 drawLayer(glassLayer)
-                drawRect((if (dark) Color.Black else Color.White).copy(alpha = if (dark) 0.28f else 0.42f))
+                // Почти прозрачно, чтобы преломление было видно; матовое только там, где мешает текст.
+                val tint = if (frost > 4.dp) 0.5f else if (refracted) 0.1f else 0.3f
+                drawRect((if (dark) Color.Black else Color.White).copy(alpha = tint))
             } else {
                 drawRect((if (dark) Color(0xFF262628) else Color.White).copy(alpha = 0.92f))
             }
-            drawRect(Color.White.copy(alpha = if (dark) 0.07f else 0.12f))
-            if (press.value > 0.01f) {
+            drawRect(Color.White.copy(alpha = if (dark) 0.04f else 0.1f))
+            if (!refracted && glow > 0.01f) {
                 drawRect(
                     Brush.radialGradient(
-                        listOf(Color.White.copy(alpha = 0.35f * press.value.coerceIn(0f, 1f)), Color.Transparent),
+                        listOf(Color.White.copy(alpha = 0.35f * glow), Color.Transparent),
                         center = finger,
                         radius = maxOf(size.minDimension, 80.dp.toPx())
                     )
                 )
             }
             drawContent()
-            // Блик по кромке: ярче сверху слева и снизу справа.
+            // Тонкая кромка; с шейдером блики уже посчитаны, нужен только контур.
             val rim = if (dark) Color.White else Color.Black
             drawRoundRect(
                 brush = Brush.linearGradient(
@@ -200,7 +245,8 @@ fun Modifier.glass(backdrop: GlassBackdrop?, corner: Dp): Modifier {
                     end = Offset(size.width, size.height)
                 ),
                 cornerRadius = CornerRadius(radius),
-                style = Stroke(2.dp.toPx())
+                style = Stroke(if (refracted) 1.dp.toPx() else 2.dp.toPx()),
+                alpha = if (refracted) 0.45f else 1f
             )
         }
 }
