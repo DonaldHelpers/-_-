@@ -113,7 +113,7 @@ private fun blurEffect(blur: Float): RenderEffect =
  * На Android 12 без преломления, на более старых просто полупрозрачная плашка.
  */
 @Composable
-fun Modifier.glass(backdrop: GlassBackdrop?, corner: Dp): Modifier {
+fun Modifier.glass(backdrop: GlassBackdrop?, corner: Dp, frost: Dp = 6.dp): Modifier {
     val dark = isSystemInDarkTheme()
     val glassLayer = rememberGraphicsLayer()
     val scope = rememberCoroutineScope()
@@ -166,7 +166,7 @@ fun Modifier.glass(backdrop: GlassBackdrop?, corner: Dp): Modifier {
                         drawLayer(backdrop.layer)
                     }
                 }
-                val blur = 6.dp.toPx()
+                val blur = frost.toPx()
                 glassLayer.renderEffect = if (Build.VERSION.SDK_INT >= 33 && lens is Lens) {
                     val depth = minOf(18.dp.toPx(), size.minDimension / 3)
                     lens.effect(size.width, size.height, radius, depth, blur).asComposeRenderEffect()
@@ -174,7 +174,7 @@ fun Modifier.glass(backdrop: GlassBackdrop?, corner: Dp): Modifier {
                     blurEffect(blur).asComposeRenderEffect()
                 }
                 drawLayer(glassLayer)
-                drawRect((if (dark) Color.Black else Color.White).copy(alpha = if (dark) 0.28f else 0.42f))
+                drawRect((if (dark) Color.Black else Color.White).copy(alpha = if (frost > 12.dp) 0.6f else if (dark) 0.28f else 0.42f))
             } else {
                 drawRect((if (dark) Color(0xFF262628) else Color.White).copy(alpha = 0.92f))
             }

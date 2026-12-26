@@ -412,7 +412,7 @@ private fun MiniPlayer(
             .fillMaxWidth()
             .navigationBarsPadding()
             .padding(12.dp)
-            .glass(backdrop, 28.dp)
+            .glass(backdrop, 28.dp, frost = 20.dp)
             .clickable(onClickLabel = "Открыть плеер", onClick = onOpen)
     ) {
         Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
