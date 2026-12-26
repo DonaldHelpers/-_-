@@ -27,6 +27,7 @@ object Cast {
     private val main = Handler(Looper.getMainLooper())
     private var player: Player? = null
     private var server: PhoneServer? = null
+    private var appContext: Context? = null
 
     var connected by mutableStateOf(false)
         private set
@@ -48,6 +49,7 @@ object Cast {
             return
         }
         stop()
+        appContext = context.applicationContext
         val phoneServer = PhoneServer(context.applicationContext, pairing.token)
         Thread {
             val ok = runCatching {
@@ -69,6 +71,8 @@ object Cast {
                     target.pause()
                     target.volume = 0f
                     connected = true
+                    // Без этого Android заморозит приложение, когда оно свёрнуто, и ТВ перестанет играть.
+                    appContext?.let { CastService.start(it) }
                 } else {
                     phoneServer.stop()
                 }
@@ -80,6 +84,7 @@ object Cast {
     fun stop() {
         server?.stop()
         server = null
+        appContext?.let { CastService.stop(it) }
         player?.volume = 1f
         connected = false
     }

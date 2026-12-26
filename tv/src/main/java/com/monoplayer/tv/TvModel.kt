@@ -256,12 +256,13 @@ class TvModel(context: Context) {
         }
         lyrics = Lyrics.Loading
         main.launch {
+            // Телефону может понадобиться время, чтобы найти текст онлайн.
             val result = withContext(Dispatchers.IO) {
-                runCatching { parseLyrics(JSONObject(read(phoneUrl(link, "lyrics/${encode(key)}")))) }
-                    .getOrDefault(Lyrics.None)
+                runCatching { parseLyrics(JSONObject(read(phoneUrl(link, "lyrics/${encode(key)}"), 40_000))) }
             }
-            lyricCache[key] = result
-            if (songs.getOrNull(current)?.key == key) lyrics = result
+            // Ошибку сети не запоминаем: при следующем открытии трека попробуем снова.
+            result.onSuccess { lyricCache[key] = it }
+            if (songs.getOrNull(current)?.key == key) lyrics = result.getOrDefault(Lyrics.None)
         }
     }
 
@@ -305,16 +306,17 @@ class TvModel(context: Context) {
             Lyrics.Synced(lines)
         }
         "plain" -> Lyrics.Plain(json.optString("text"))
+        "instrumental" -> Lyrics.Plain("Инструментал")
         else -> Lyrics.None
     }
 
     private fun encode(value: String): String = URLEncoder.encode(value, "UTF-8")
 }
 
-private fun read(address: String): String {
+private fun read(address: String, readTimeoutMs: Int = 8000): String {
     val connection = URL(address).openConnection() as HttpURLConnection
     connection.connectTimeout = 5000
-    connection.readTimeout = 8000
+    connection.readTimeout = readTimeoutMs
     return connection.inputStream.bufferedReader().use { it.readText() }
 }
 

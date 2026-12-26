@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import com.monoplayer.data.LibraryStore
 import com.monoplayer.data.LyricsCache
+import com.monoplayer.data.OnlineLibrary
 import com.monoplayer.data.cacheName
 import com.monoplayer.domain.Track
 import com.monoplayer.domain.TextTools
@@ -90,8 +91,17 @@ class PhoneServer(private val context: Context, private val token: String) {
         return File(path).takeIf { it.isFile }
     }
 
-    private fun lyricsJson(track: Track): JSONObject {
-        val found = LyricsCache(context).read(track.id) ?: return JSONObject().put("kind", "none")
+    /** Текст берём из кэша, а если его там нет, ищем онлайн так же, как плеер на телефоне. */
+    private suspend fun lyricsJson(track: Track): JSONObject {
+        val cache = LyricsCache(context)
+        val found = cache.read(track.id)
+            ?: runCatching { OnlineLibrary().lyrics(track) }.getOrNull()
+                ?.takeIf { !it.isEmpty }
+                ?.also { cache.write(track.id, it) }
+            ?: return JSONObject().put("kind", "none")
+        if (found.synced == null && found.plain == null) {
+            return JSONObject().put("kind", if (found.instrumental) "instrumental" else "none")
+        }
         found.synced?.let { source ->
             val lines = TextTools.shift(TextTools.parseLrc(source), found.offsetMs)
             val array = JSONArray()
