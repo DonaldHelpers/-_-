@@ -260,7 +260,7 @@ private fun Library(
                 onSelect = { favoritesOnly = it == 1 },
                 modifier = Modifier.weight(1f)
             )
-            GlassButton(null, viewModel::shuffleAll, Modifier.height(44.dp).width(104.dp)) {
+            GlassButton(null, viewModel::shuffleAll, Modifier.height(38.dp).width(96.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Rounded.Shuffle, null, Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
@@ -411,12 +411,12 @@ private fun MiniPlayer(
         Modifier
             .fillMaxWidth()
             .navigationBarsPadding()
-            .padding(12.dp)
-            .glass(backdrop, 28.dp, frost = 20.dp)
+            .padding(10.dp)
+            .glass(backdrop, 24.dp, frost = 9.dp)
             .clickable(onClickLabel = "Открыть плеер", onClick = onOpen)
     ) {
-        Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
-            Cover(track.artworkUrl, RoundedCornerShape(12.dp), Modifier.size(48.dp))
+        Row(Modifier.padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Cover(track.artworkUrl, RoundedCornerShape(12.dp), Modifier.size(40.dp))
             Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
                 Text(track.title, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(
@@ -428,7 +428,7 @@ private fun MiniPlayer(
                 )
             }
             IconButton(onClick = viewModel::togglePlayPause) {
-                PlayPauseIcon(state.isPlaying, MaterialTheme.colorScheme.onSurface, 30.dp)
+                PlayPauseIcon(state.isPlaying, MaterialTheme.colorScheme.onSurface, 26.dp)
             }
             IconButton(onClick = viewModel::next) { Icon(Icons.Rounded.SkipNext, "Следующий трек") }
         }
