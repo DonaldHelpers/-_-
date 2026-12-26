@@ -46,6 +46,8 @@ const val PROTOCOL = 1
 const val TV_PORT = 8765
 const val PHONE_PORT = 8766
 
+enum class Tab(val title: String) { Songs("Песни"), Player("Плеер"), Lyrics("Текст") }
+
 data class PhoneLink(val ip: String, val port: Int, val name: String)
 
 data class Song(val key: String, val title: String, val artist: String, val durationMs: Long)
@@ -107,7 +109,12 @@ class TvModel(context: Context) {
         private set
     var lyrics by mutableStateOf<Lyrics>(Lyrics.None)
         private set
-    var showPlayer by mutableStateOf(false)
+    var tab by mutableStateOf(Tab.Songs)
+        private set
+    /** Версия на GitHub новее установленной. */
+    var update by mutableStateOf<Update?>(null)
+        private set
+    var updateText by mutableStateOf("")
         private set
     /** Подпись последнего действия с пульта, видна несколько секунд. */
     var lastAction by mutableStateOf("")
@@ -115,6 +122,8 @@ class TvModel(context: Context) {
     var actionCount by mutableIntStateOf(0)
         private set
 
+    private val updater = Updater(context.applicationContext)
+    private var downloading = false
     private val main = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val lyricCache = mutableMapOf<String, Lyrics>()
     private var server: EmbeddedServer<*, *>? = null
@@ -127,8 +136,18 @@ class TvModel(context: Context) {
                 playing = isPlaying
             }
 
+            override fun onPositionDiscontinuity(
+                oldPosition: Player.PositionInfo,
+                newPosition: Player.PositionInfo,
+                reason: Int
+            ) {
+                positionMs = newPosition.positionMs
+            }
+
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 current = player.currentMediaItemIndex
+                positionMs = 0L
+                durationMs = songs.getOrNull(current)?.durationMs ?: 0L
                 loadLyrics(songs.getOrNull(current)?.key)
             }
         })
@@ -182,11 +201,12 @@ class TvModel(context: Context) {
         player.setMediaItems(list.map { mediaItem(link, it) }, index, 0L)
         player.prepare()
         player.play()
-        showPlayer = true
+        tab = Tab.Player
         flash("Играет: ${list[index].title}")
     }
 
     fun togglePlay() {
+        if (player.mediaItemCount == 0) return playFrom(0)
         if (player.isPlaying) {
             player.pause()
             flash("Пауза")
@@ -212,12 +232,36 @@ class TvModel(context: Context) {
         flash(if (deltaMs > 0) "Вперёд ${deltaMs / 1000} с" else "Назад ${-deltaMs / 1000} с")
     }
 
-    fun openPlayer() {
-        showPlayer = true
+    fun open(target: Tab) {
+        tab = target
     }
 
-    fun closePlayer() {
-        showPlayer = false
+    fun checkUpdate() {
+        main.launch {
+            val found = withContext(Dispatchers.IO) { runCatching { updater.check() }.getOrNull() }
+            if (found != null) update = found
+        }
+    }
+
+    fun installUpdate() {
+        val target = update ?: return
+        if (downloading) return
+        if (!updater.canInstall()) {
+            updateText = "Разрешите установку и нажмите ещё раз"
+            if (!updater.askPermission()) updateText = "Разрешите установку из этого приложения в настройках ТВ"
+            return
+        }
+        downloading = true
+        updateText = "Скачиваем…"
+        main.launch {
+            val apk = withContext(Dispatchers.IO) {
+                runCatching {
+                    updater.download(target) { percent -> main.launch { updateText = "Скачиваем $percent%" } }
+                }.getOrNull()
+            }
+            downloading = false
+            updateText = if (apk != null && runCatching { updater.install(apk) }.isSuccess) "" else "Не получилось, попробуйте ещё раз"
+        }
     }
 
     private fun flash(text: String) {
@@ -266,14 +310,14 @@ class TvModel(context: Context) {
         }
     }
 
-    /** Позицию обновляем раз в полсекунды: на слабом ТВ каждый кадр дорог. */
+    /** Позицию обновляем четыре раза в секунду, чтобы строка текста не отставала. */
     fun startClock() {
         if (clock != null) return
         clock = main.launch {
             while (isActive) {
                 if (player.isPlaying) positionMs = player.currentPosition
                 if (player.duration > 0) durationMs = player.duration
-                delay(500)
+                delay(250)
             }
         }
     }

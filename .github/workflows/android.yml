@@ -96,8 +96,13 @@ jobs:
           export VERSION_CODE=$((GITHUB_RUN_NUMBER + 100))
           gradle assembleRelease
           cp app/build/outputs/apk/release/app-release.apk MonoPlayer.apk
+          cp tv/build/outputs/apk/release/tv-release.apk MonoPlayerTV.apk
+          # Телефонный APK загружается первым: старые версии берут первый файл релиза.
+          # Черновик публикуется, только когда оба файла на месте.
           gh release create "v$VERSION_CODE" MonoPlayer.apk --target "$GITHUB_SHA" \
-            --title "Mono Player $VERSION_CODE" --notes "$(git log -1 --pretty=%s)" --latest
+            --title "Mono Player $VERSION_CODE" --notes "$(git log -1 --pretty=%s)" --draft
+          gh release upload "v$VERSION_CODE" MonoPlayerTV.apk
+          gh release edit "v$VERSION_CODE" --draft=false --latest
 
   # Тестовые APK для ТВ и телефона из ветки tv: предварительный релиз, автообновление его не берёт.
   preview:

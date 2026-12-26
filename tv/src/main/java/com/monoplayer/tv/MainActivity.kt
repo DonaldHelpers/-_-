@@ -34,6 +34,11 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        model.checkUpdate()
+    }
+
     override fun onStop() {
         model.pauseForBackground()
         super.onStop()

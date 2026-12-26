@@ -15,12 +15,34 @@ android {
         applicationId = "com.monoplayer.tv"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "1.0"
+        // Номер версии общий с телефоном, его задаёт сборка на сервере.
+        versionCode = System.getenv("VERSION_CODE")?.toInt() ?: 3
+        versionName = "1.3." + (System.getenv("VERSION_CODE") ?: "0")
+        buildConfigField(
+            "String", "UPDATE_URL",
+            "\"https://api.github.com/repos/DonaldHelpers/-_-/releases/latest\""
+        )
+    }
+
+    // Тот же постоянный ключ, что и у телефона: без него обновление не ставится поверх.
+    val keyFile = System.getenv("SIGNING_KEY_FILE")
+    if (keyFile != null) {
+        signingConfigs {
+            create("updates") {
+                storeFile = file(keyFile)
+                storePassword = "monoplayer"
+                keyAlias = "monoplayer"
+                keyPassword = "monoplayer"
+            }
+        }
+        buildTypes {
+            getByName("release") { signingConfig = signingConfigs.getByName("updates") }
+        }
     }
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 
     compileOptions {

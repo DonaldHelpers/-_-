@@ -3,6 +3,7 @@ package com.monoplayer.link
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
@@ -31,6 +32,17 @@ class CastService : Service() {
             .setSmallIcon(android.R.drawable.ic_media_play)
             .setContentTitle("Mono Player подключён к ТВ")
             .setContentText("Песни играют на телевизоре")
+            .addAction(
+                Notification.Action.Builder(
+                    null,
+                    "Отключить",
+                    PendingIntent.getService(
+                        this, 0,
+                        Intent(this, CastService::class.java).setAction(ACTION_STOP),
+                        PendingIntent.FLAG_IMMUTABLE
+                    )
+                ).build()
+            )
             .setOngoing(true)
             .build()
         if (Build.VERSION.SDK_INT >= 29) {
@@ -44,7 +56,15 @@ class CastService : Service() {
             .apply { setReferenceCounted(false); acquire() }
     }
 
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_NOT_STICKY
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_STOP) Cast.stop()
+        return START_NOT_STICKY
+    }
+
+    /** Android 15 ограничивает время такого сервиса; без этого приложение упадёт. */
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        Cast.stop()
+    }
 
     override fun onDestroy() {
         runCatching { wifiLock?.release() }
@@ -55,6 +75,7 @@ class CastService : Service() {
     companion object {
         private const val CHANNEL = "cast"
         private const val NOTIFICATION_ID = 42
+        private const val ACTION_STOP = "com.monoplayer.STOP_CAST"
 
         fun start(context: Context) {
             context.startForegroundService(Intent(context, CastService::class.java))

@@ -36,8 +36,8 @@ object Cast {
         this.player = player
     }
 
+    /** Сервис плеера закрылся. Раздачу для ТВ это не трогает: её держит CastService. */
     fun detach() {
-        stop()
         player = null
     }
 
@@ -69,7 +69,6 @@ object Cast {
                 if (ok) {
                     server = phoneServer
                     target.pause()
-                    target.volume = 0f
                     connected = true
                     // Без этого Android заморозит приложение, когда оно свёрнуто, и ТВ перестанет играть.
                     appContext?.let { CastService.start(it) }
@@ -85,7 +84,6 @@ object Cast {
         server?.stop()
         server = null
         appContext?.let { CastService.stop(it) }
-        player?.volume = 1f
         connected = false
     }
 }
