@@ -21,6 +21,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -45,7 +48,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -105,7 +107,16 @@ fun PlayerScreen(viewModel: PlayerViewModel = viewModel()) {
     val current = state.currentTrack
 
     Box(Modifier.fillMaxSize()) {
-        Column(Modifier.fillMaxSize().statusBarsPadding()) {
+        val backdrop = rememberGlassBackdrop()
+
+        // Список лежит под мини-плеером и виден сквозь его стекло.
+        Box(
+            Modifier
+                .fillMaxSize()
+                .glassSource(backdrop)
+                .background(MaterialTheme.colorScheme.background)
+                .statusBarsPadding()
+        ) {
             Library(
                 state = state,
                 viewModel = viewModel,
@@ -115,16 +126,17 @@ fun PlayerScreen(viewModel: PlayerViewModel = viewModel()) {
                     coverTarget = it
                     imagePicker.launch("image/*")
                 },
-                modifier = Modifier.weight(1f)
+                modifier = Modifier.fillMaxSize()
             )
-            AnimatedVisibility(
-                visible = current != null,
-                enter = slideInVertically { it } + fadeIn(),
-                exit = slideOutVertically { it } + fadeOut()
-            ) {
-                current?.let {
-                    MiniPlayer(it, state, viewModel, onOpen = { expanded = true })
-                }
+        }
+        AnimatedVisibility(
+            visible = current != null,
+            modifier = Modifier.align(Alignment.BottomCenter),
+            enter = slideInVertically { it } + fadeIn(),
+            exit = slideOutVertically { it } + fadeOut()
+        ) {
+            current?.let {
+                MiniPlayer(it, state, viewModel, backdrop, onOpen = { expanded = true })
             }
         }
 
@@ -242,18 +254,28 @@ private fun Library(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            FilterChip(!favoritesOnly, { favoritesOnly = false }, { Text("Все ${state.tracks.size}") })
-            FilterChip(favoritesOnly, { favoritesOnly = true }, { Text("Избранное") })
-            Spacer(Modifier.weight(1f))
-            FilledTonalButton(onClick = viewModel::shuffleAll) {
-                Icon(Icons.Rounded.Shuffle, null, Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("Микс")
+            Segmented(
+                options = listOf("Все ${state.tracks.size}", "Избранное"),
+                selected = if (favoritesOnly) 1 else 0,
+                onSelect = { favoritesOnly = it == 1 },
+                modifier = Modifier.weight(1f)
+            )
+            GlassButton(null, viewModel::shuffleAll, Modifier.height(44.dp).width(104.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Rounded.Shuffle, null, Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Микс", fontWeight = FontWeight.Bold)
+                }
             }
         }
 
         LazyColumn(
-            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+            contentPadding = PaddingValues(
+                start = 12.dp,
+                end = 12.dp,
+                top = 8.dp,
+                bottom = 100.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+            ),
             modifier = Modifier.weight(1f)
         ) {
             items(visible, key = { it.id }) { track ->
@@ -378,14 +400,19 @@ private fun TrackRow(
 }
 
 @Composable
-private fun MiniPlayer(track: Track, state: PlayerState, viewModel: PlayerViewModel, onOpen: () -> Unit) {
+private fun MiniPlayer(
+    track: Track,
+    state: PlayerState,
+    viewModel: PlayerViewModel,
+    backdrop: GlassBackdrop,
+    onOpen: () -> Unit
+) {
     Column(
         Modifier
             .fillMaxWidth()
             .navigationBarsPadding()
             .padding(12.dp)
-            .clip(RoundedCornerShape(20.dp))
-            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            .glass(backdrop, 28.dp)
             .clickable(onClickLabel = "Открыть плеер", onClick = onOpen)
     ) {
         Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -415,6 +442,6 @@ private fun MiniProgress(position: StateFlow<Long>, durationMs: Long) {
     LinearProgressIndicator(
         progress = { if (durationMs > 0) (positionMs.toFloat() / durationMs).coerceIn(0f, 1f) else 0f },
         drawStopIndicator = {},
-        modifier = Modifier.fillMaxWidth().height(3.dp)
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp).height(3.dp)
     )
 }

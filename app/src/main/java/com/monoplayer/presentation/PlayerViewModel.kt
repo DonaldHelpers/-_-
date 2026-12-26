@@ -9,8 +9,6 @@ import android.provider.OpenableColumns
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import androidx.media3.common.MediaItem
-import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
@@ -23,6 +21,8 @@ import com.monoplayer.data.LibraryStore
 import com.monoplayer.data.LyricsCache
 import com.monoplayer.data.OnlineLibrary
 import com.monoplayer.data.TrackFiles
+import com.monoplayer.data.toMediaItem
+import com.monoplayer.widget.PlayerWidget
 import com.monoplayer.data.Updater
 import com.monoplayer.domain.LyricLine
 import com.monoplayer.domain.TextTools
@@ -346,7 +346,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         if (imported.isEmpty()) return showMessage("Новой музыки не найдено")
         _state.update { it.copy(tracks = (it.tracks + imported).distinctBy(Track::id)) }
         // Очередь уже играет: дописываем новые треки в конец.
-        controller?.takeIf { it.mediaItemCount > 0 }?.addMediaItems(imported.map(::toMediaItem))
+        controller?.takeIf { it.mediaItemCount > 0 }?.addMediaItems(imported.map { it.toMediaItem() })
         persist()
         findCovers()
     }
@@ -435,6 +435,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             saveLock.withLock {
                 val tracks = _state.value.tracks
                 withContext(Dispatchers.IO) { store.save(tracks) }
+                PlayerWidget.libraryChanged(app)
             }
         }
     }
@@ -615,20 +616,6 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     // --- Воспроизведение ---
 
-    private fun toMediaItem(track: Track): MediaItem =
-        MediaItem.Builder()
-            .setMediaId(track.id)
-            .setUri(Uri.parse(track.audioUrl))
-            .setMediaMetadata(
-                MediaMetadata.Builder()
-                    .setTitle(track.title)
-                    .setArtist(track.artist)
-                    .setAlbumTitle(track.album)
-                    .setArtworkUri(track.artworkUrl?.let(Uri::parse))
-                    .build()
-            )
-            .build()
-
     private fun indexInQueue(player: Player, id: String): Int? =
         (0 until player.mediaItemCount).firstOrNull { player.getMediaItemAt(it).mediaId == id }
 
@@ -637,7 +624,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         val player = controller ?: return
         val index = indexInQueue(player, id) ?: return
         val track = _state.value.tracks.firstOrNull { it.id == id } ?: return
-        player.replaceMediaItem(index, toMediaItem(track))
+        player.replaceMediaItem(index, track.toMediaItem())
     }
 
     fun play(track: Track) {
@@ -649,7 +636,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             val tracks = _state.value.tracks
             val start = tracks.indexOfFirst { it.id == track.id }
             if (start < 0) return
-            player.setMediaItems(tracks.map(::toMediaItem), start, 0L)
+            player.setMediaItems(tracks.map { it.toMediaItem() }, start, 0L)
         }
         player.prepare()
         player.play()

@@ -4,7 +4,6 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.Crossfade
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -56,7 +55,6 @@ import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -73,7 +71,13 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.ContentScale
+import coil3.compose.AsyncImage
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.CompositingStrategy
@@ -109,11 +113,7 @@ fun NowPlaying(state: PlayerState, viewModel: PlayerViewModel, onClose: () -> Un
     var showLyrics by rememberSaveable { mutableStateOf(false) }
 
     val background = MaterialTheme.colorScheme.background
-    val tint by animateColorAsState(
-        track.accent?.let { Color(it) } ?: MaterialTheme.colorScheme.surfaceVariant,
-        tween(700),
-        label = "accent"
-    )
+    val backdrop = rememberGlassBackdrop()
 
     // Пока читаем текст, экран не гаснет.
     val view = LocalView.current
@@ -124,19 +124,38 @@ fun NowPlaying(state: PlayerState, viewModel: PlayerViewModel, onClose: () -> Un
         onDispose { view.keepScreenOn = false }
     }
 
+    Box(
+        Modifier
+            .fillMaxSize()
+            // Не пропускаем нажатия к списку под плеером.
+            .pointerInput(Unit) { detectTapGestures() }
+    ) {
+    // Чёрно-белая размытая обложка: её и преломляет стекло.
+    Box(Modifier.matchParentSize().glassSource(backdrop).background(background)) {
+        Crossfade(track.artworkUrl, animationSpec = tween(700), label = "background") { url ->
+            if (url != null) {
+                AsyncImage(
+                    model = url,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    colorFilter = ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) }),
+                    alpha = 0.5f,
+                    modifier = Modifier.fillMaxSize().blur(24.dp)
+                )
+            }
+        }
+    }
     Column(
         Modifier
             .fillMaxSize()
-            .background(background)
-            .background(Brush.verticalGradient(listOf(tint.copy(alpha = 0.55f), tint.copy(alpha = 0.04f))))
-            // Не пропускаем нажатия к списку под плеером.
-            .pointerInput(Unit) { detectTapGestures() }
             .statusBarsPadding()
             .navigationBarsPadding()
             .padding(horizontal = 24.dp)
     ) {
         Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onClose) { Icon(Icons.Rounded.KeyboardArrowDown, "Свернуть") }
+            GlassButton(backdrop, onClose, Modifier.size(48.dp)) {
+                Icon(Icons.Rounded.KeyboardArrowDown, "Свернуть")
+            }
             Text(
                 if (showLyrics) "Текст песни" else "Сейчас играет",
                 style = MaterialTheme.typography.labelLarge,
@@ -179,20 +198,23 @@ fun NowPlaying(state: PlayerState, viewModel: PlayerViewModel, onClose: () -> Un
         }
 
         SeekBar(viewModel.position, state.durationMs, viewModel::seekTo)
-        Controls(state, viewModel)
-        FilledTonalButton(
-            onClick = { showLyrics = !showLyrics },
-            shape = RoundedCornerShape(18.dp),
-            modifier = Modifier.fillMaxWidth().padding(top = 16.dp, bottom = 12.dp).height(60.dp)
+        Controls(state, viewModel, backdrop)
+        GlassButton(
+            backdrop,
+            { showLyrics = !showLyrics },
+            Modifier.fillMaxWidth().padding(top = 16.dp, bottom = 12.dp).height(60.dp)
         ) {
-            Icon(Icons.Rounded.Lyrics, null)
-            Spacer(Modifier.size(10.dp))
-            Text(
-                if (showLyrics) "Показать обложку" else "Текст песни",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Rounded.Lyrics, null)
+                Spacer(Modifier.size(10.dp))
+                Text(
+                    if (showLyrics) "Показать обложку" else "Текст песни",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+            }
         }
+    }
     }
 }
 
@@ -466,7 +488,11 @@ private fun SeekBar(position: StateFlow<Long>, durationMs: Long, onSeek: (Long) 
     val elapsed = dragging?.let { (it * durationMs).toLong() } ?: positionMs
     val active = MaterialTheme.colorScheme.primary
     val track = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.18f)
-    val thumb by animateFloatAsState(if (dragging != null) 11f else 7f, label = "thumb")
+    val thumb by animateFloatAsState(
+        if (dragging != null) 17f else 7f,
+        spring(dampingRatio = 0.45f, stiffness = Spring.StiffnessMediumLow),
+        label = "thumb"
+    )
 
     fun seekToFraction(value: Float) {
         if (duration > 0) seek((value * duration).toLong())
@@ -503,7 +529,10 @@ private fun SeekBar(position: StateFlow<Long>, durationMs: Long, onSeek: (Long) 
         val stroke = 6.dp.toPx()
         drawLine(track, Offset(0f, y), Offset(size.width, y), stroke, StrokeCap.Round)
         drawLine(active, Offset(0f, y), Offset(x, y), stroke, StrokeCap.Round)
-        drawCircle(active, thumb.dp.toPx(), Offset(x, y))
+        val radius = thumb.dp.toPx()
+        val melt = ((thumb - 7f) / 10f).coerceIn(0f, 1f)
+        drawCircle(active.copy(alpha = 1f - 0.8f * melt), radius, Offset(x, y))
+        drawCircle(active.copy(alpha = 0.9f * melt), radius, Offset(x, y), style = Stroke(1.5.dp.toPx()))
     }
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
         val style = MaterialTheme.typography.labelLarge
@@ -519,7 +548,7 @@ private fun SeekBar(position: StateFlow<Long>, durationMs: Long, onSeek: (Long) 
 }
 
 @Composable
-private fun Controls(state: PlayerState, viewModel: PlayerViewModel) {
+private fun Controls(state: PlayerState, viewModel: PlayerViewModel, backdrop: GlassBackdrop) {
     val active = MaterialTheme.colorScheme.primary
     val idle = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
 
@@ -531,21 +560,14 @@ private fun Controls(state: PlayerState, viewModel: PlayerViewModel) {
         IconButton(onClick = viewModel::toggleShuffle) {
             Icon(Icons.Rounded.Shuffle, "Перемешать", tint = if (state.shuffleEnabled) active else idle)
         }
-        IconButton(onClick = viewModel::previous, modifier = Modifier.size(56.dp)) {
-            Icon(Icons.Rounded.SkipPrevious, "Предыдущий трек", Modifier.size(40.dp))
+        GlassButton(backdrop, viewModel::previous, Modifier.size(62.dp)) {
+            Icon(Icons.Rounded.SkipPrevious, "Предыдущий трек", Modifier.size(36.dp))
         }
-        Box(
-            Modifier
-                .size(76.dp)
-                .clip(CircleShape)
-                .background(active)
-                .clickable(onClick = viewModel::togglePlayPause),
-            contentAlignment = Alignment.Center
-        ) {
-            PlayPauseIcon(state.isPlaying, MaterialTheme.colorScheme.onPrimary, 42.dp)
+        GlassButton(backdrop, viewModel::togglePlayPause, Modifier.size(84.dp)) {
+            PlayPauseIcon(state.isPlaying, MaterialTheme.colorScheme.onSurface, 46.dp)
         }
-        IconButton(onClick = viewModel::next, modifier = Modifier.size(56.dp)) {
-            Icon(Icons.Rounded.SkipNext, "Следующий трек", Modifier.size(40.dp))
+        GlassButton(backdrop, viewModel::next, Modifier.size(62.dp)) {
+            Icon(Icons.Rounded.SkipNext, "Следующий трек", Modifier.size(36.dp))
         }
         IconButton(onClick = viewModel::cycleRepeatMode) {
             Icon(
