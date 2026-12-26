@@ -21,6 +21,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -45,7 +48,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -91,6 +93,10 @@ fun PlayerScreen(viewModel: PlayerViewModel = viewModel()) {
         if (image != null && id != null) viewModel.setCover(id, image)
     }
 
+    val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { tree ->
+        if (tree != null) viewModel.importFolder(tree)
+    }
+
     state.message?.let { message ->
         LaunchedEffect(message) {
             delay(3000)
@@ -101,25 +107,36 @@ fun PlayerScreen(viewModel: PlayerViewModel = viewModel()) {
     val current = state.currentTrack
 
     Box(Modifier.fillMaxSize()) {
-        Column(Modifier.fillMaxSize().statusBarsPadding()) {
+        val backdrop = rememberGlassBackdrop()
+
+        // Список лежит под мини-плеером и виден сквозь его стекло.
+        Box(
+            Modifier
+                .fillMaxSize()
+                .glassSource(backdrop)
+                .background(MaterialTheme.colorScheme.background)
+                .statusBarsPadding()
+        ) {
             Library(
                 state = state,
                 viewModel = viewModel,
                 onAdd = { picker.launch(arrayOf("audio/*")) },
+                onAddFolder = { folderPicker.launch(null) },
                 onPickCover = {
                     coverTarget = it
                     imagePicker.launch("image/*")
                 },
-                modifier = Modifier.weight(1f)
+                modifier = Modifier.fillMaxSize()
             )
-            AnimatedVisibility(
-                visible = current != null,
-                enter = slideInVertically { it } + fadeIn(),
-                exit = slideOutVertically { it } + fadeOut()
-            ) {
-                current?.let {
-                    MiniPlayer(it, state, viewModel, onOpen = { expanded = true })
-                }
+        }
+        AnimatedVisibility(
+            visible = current != null,
+            modifier = Modifier.align(Alignment.BottomCenter),
+            enter = slideInVertically { it } + fadeIn(),
+            exit = slideOutVertically { it } + fadeOut()
+        ) {
+            current?.let {
+                MiniPlayer(it, state, viewModel, backdrop, onOpen = { expanded = true })
             }
         }
 
@@ -148,6 +165,7 @@ private fun Library(
     state: PlayerState,
     viewModel: PlayerViewModel,
     onAdd: () -> Unit,
+    onAddFolder: () -> Unit,
     onPickCover: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -178,6 +196,13 @@ private fun Library(
                 IconButton(onClick = { menu = true }) { Icon(Icons.Rounded.MoreVert, "Настройки") }
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                     DropdownMenuItem(
+                        text = { Text("Добавить папку с музыкой") },
+                        onClick = {
+                            menu = false
+                            onAddFolder()
+                        }
+                    )
+                    DropdownMenuItem(
                         text = { Text("Тексты и обложки из сети") },
                         trailingIcon = { Switch(checked = state.onlineSearch, onCheckedChange = null) },
                         onClick = { viewModel.setOnlineSearch(!state.onlineSearch) }
@@ -203,7 +228,7 @@ private fun Library(
         UpdateBanner(state.update, viewModel::installUpdate, viewModel::postponeUpdate)
 
         if (state.tracks.isEmpty()) {
-            EmptyLibrary(onAdd)
+            EmptyLibrary(onAdd, onAddFolder)
             return@Column
         }
 
@@ -229,18 +254,28 @@ private fun Library(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            FilterChip(!favoritesOnly, { favoritesOnly = false }, { Text("Все ${state.tracks.size}") })
-            FilterChip(favoritesOnly, { favoritesOnly = true }, { Text("Избранное") })
-            Spacer(Modifier.weight(1f))
-            FilledTonalButton(onClick = viewModel::shuffleAll) {
-                Icon(Icons.Rounded.Shuffle, null, Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("Микс")
+            Segmented(
+                options = listOf("Все ${state.tracks.size}", "Избранное"),
+                selected = if (favoritesOnly) 1 else 0,
+                onSelect = { favoritesOnly = it == 1 },
+                modifier = Modifier.weight(1f)
+            )
+            GlassButton(null, viewModel::shuffleAll, Modifier.height(44.dp).width(104.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Rounded.Shuffle, null, Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Микс", fontWeight = FontWeight.Bold)
+                }
             }
         }
 
         LazyColumn(
-            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+            contentPadding = PaddingValues(
+                start = 12.dp,
+                end = 12.dp,
+                top = 8.dp,
+                bottom = 100.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+            ),
             modifier = Modifier.weight(1f)
         ) {
             items(visible, key = { it.id }) { track ->
@@ -258,7 +293,7 @@ private fun Library(
 }
 
 @Composable
-private fun EmptyLibrary(onAdd: () -> Unit) {
+private fun EmptyLibrary(onAdd: () -> Unit, onAddFolder: () -> Unit) {
     Column(
         Modifier.fillMaxSize().padding(32.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -274,7 +309,9 @@ private fun EmptyLibrary(onAdd: () -> Unit) {
             textAlign = TextAlign.Center
         )
         Spacer(Modifier.height(24.dp))
-        Button(onClick = onAdd) { Text("Добавить музыку") }
+        Button(onClick = onAddFolder) { Text("Добавить папку с музыкой") }
+        Spacer(Modifier.height(8.dp))
+        FilledTonalButton(onClick = onAdd) { Text("Выбрать отдельные файлы") }
     }
 }
 
@@ -363,14 +400,19 @@ private fun TrackRow(
 }
 
 @Composable
-private fun MiniPlayer(track: Track, state: PlayerState, viewModel: PlayerViewModel, onOpen: () -> Unit) {
+private fun MiniPlayer(
+    track: Track,
+    state: PlayerState,
+    viewModel: PlayerViewModel,
+    backdrop: GlassBackdrop,
+    onOpen: () -> Unit
+) {
     Column(
         Modifier
             .fillMaxWidth()
             .navigationBarsPadding()
             .padding(12.dp)
-            .clip(RoundedCornerShape(20.dp))
-            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            .glass(backdrop, 28.dp)
             .clickable(onClickLabel = "Открыть плеер", onClick = onOpen)
     ) {
         Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -400,6 +442,6 @@ private fun MiniProgress(position: StateFlow<Long>, durationMs: Long) {
     LinearProgressIndicator(
         progress = { if (durationMs > 0) (positionMs.toFloat() / durationMs).coerceIn(0f, 1f) else 0f },
         drawStopIndicator = {},
-        modifier = Modifier.fillMaxWidth().height(3.dp)
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp).height(3.dp)
     )
 }

@@ -51,12 +51,21 @@ class TextToolsTest {
     }
 
     @Test
-    fun estimatesTimings() {
-        val lines = TextTools.estimateLines("a\n\nbb\nccc", 100_000)
-        assertEquals(listOf("a", "bb", "ccc"), lines.map { it.text })
-        assertEquals(10_000, lines.first().timeMs)
+    fun rejectsDifferentSongWithSimilarName() {
+        assertFalse(TextTools.sameTitle("Белая ночь", "Ночь"))
+        assertFalse(TextTools.sameTitle("Stay With Me", "Stay"))
+        assertTrue(TextTools.sameTitle("Stay (feat. X)", "stay"))
+        assertTrue(TextTools.sameTitle("Creep - Remastered 2011", "Creep"))
+    }
+
+    @Test
+    fun estimatesTimingsAndDropsCredits() {
+        val lines = TextTools.estimateLines("раз\nдва\n\nтри", 100_000)
+        assertEquals(listOf("раз", "два", "", "три"), lines.map { it.text })
+        assertEquals(8_000, lines.first().timeMs)
         assertTrue(lines.zipWithNext().all { it.first.timeMs < it.second.timeMs })
-        assertTrue(lines.last().timeMs < 95_000)
+        assertEquals("[00:01.00]a", TextTools.stripCredits("[00:00.00] 作词 : x\n[00:01.00]a"))
+        assertEquals(listOf(LyricLine(0, "a")), TextTools.shift(listOf(LyricLine(300, "a")), -500))
     }
 
     @Test

@@ -74,7 +74,7 @@ fun UpdateBanner(update: UpdateState?, onInstall: () -> Unit, onLater: () -> Uni
                 Text("Скачиваем: ${(progress * 100).toInt()}%", style = MaterialTheme.typography.labelMedium)
             } else {
                 if (shown.failed) {
-                    Text("Не удалось скачать. Попробуй ещё раз.", color = MaterialTheme.colorScheme.error)
+                    Text("Не удалось скачать. Попробуй ещё раз.", fontWeight = FontWeight.Bold)
                 }
                 Row(
                     Modifier.fillMaxWidth().padding(top = 8.dp),

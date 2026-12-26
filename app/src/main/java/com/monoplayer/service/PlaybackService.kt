@@ -4,12 +4,18 @@ import android.app.PendingIntent
 import android.content.Intent
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
+import com.google.common.util.concurrent.Futures
+import com.google.common.util.concurrent.ListenableFuture
 import com.monoplayer.MainActivity
+import com.monoplayer.data.LibraryStore
+import com.monoplayer.data.toMediaItem
+import com.monoplayer.widget.PlayerWidget
 
 class PlaybackService : MediaSessionService() {
 
@@ -40,9 +46,17 @@ class PlaybackService : MediaSessionService() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
 
+        player.addListener(object : Player.Listener {
+            override fun onEvents(player: Player, events: Player.Events) {
+                PlayerWidget.show(this@PlaybackService, player)
+            }
+        })
+
         mediaSession = MediaSession.Builder(this, player)
             .setSessionActivity(openApp)
+            .setCallback(Resumption())
             .build()
+        running = true
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? =
@@ -61,6 +75,30 @@ class PlaybackService : MediaSessionService() {
             release()
         }
         mediaSession = null
+        running = false
+        PlayerWidget.showIdle(this)
         super.onDestroy()
+    }
+
+    /** Play с виджета, наушников или экрана блокировки при закрытом приложении. */
+    private inner class Resumption : MediaSession.Callback {
+        @Suppress("OVERRIDE_DEPRECATION")
+        override fun onPlaybackResumption(
+            mediaSession: MediaSession,
+            controller: MediaSession.ControllerInfo
+        ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
+            val items = LibraryStore(this@PlaybackService).load().map { it.toMediaItem() }
+            return if (items.isEmpty()) {
+                Futures.immediateFailedFuture(UnsupportedOperationException("Библиотека пуста"))
+            } else {
+                Futures.immediateFuture(MediaSession.MediaItemsWithStartPosition(items, 0, 0L))
+            }
+        }
+    }
+
+    companion object {
+        /** Жив ли сервис: тогда виджет показывает то, что играет. */
+        var running = false
+            private set
     }
 }

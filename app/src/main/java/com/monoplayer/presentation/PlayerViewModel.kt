@@ -9,18 +9,20 @@ import android.provider.OpenableColumns
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import androidx.media3.common.MediaItem
-import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
 import com.monoplayer.data.ArtworkStore
+import com.monoplayer.data.FolderScanner
 import com.monoplayer.data.FoundLyrics
 import com.monoplayer.data.LibraryStore
 import com.monoplayer.data.LyricsCache
 import com.monoplayer.data.OnlineLibrary
+import com.monoplayer.data.TrackFiles
+import com.monoplayer.data.toMediaItem
+import com.monoplayer.widget.PlayerWidget
 import com.monoplayer.data.Updater
 import com.monoplayer.domain.LyricLine
 import com.monoplayer.domain.TextTools
@@ -43,7 +45,11 @@ import java.io.IOException
 
 sealed interface LyricsState {
     data object Loading : LyricsState
-    data class Synced(val lines: List<LyricLine>) : LyricsState
+    data class Synced(
+        val lines: List<LyricLine>,
+        val offsetMs: Long = 0L,
+        val note: String? = null
+    ) : LyricsState
     data class Plain(val text: String) : LyricsState
     data object Instrumental : LyricsState
     data object NotFound : LyricsState
@@ -87,6 +93,10 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private var future: ListenableFuture<MediaController>? = null
     private var controller: MediaController? = null
     private var lyricsJob: Job? = null
+    private var currentLyrics: FoundLyrics? = null
+    private var prefetchJob: Job? = null
+    private val folders = FolderScanner(application)
+    private val files = TrackFiles(application)
     private val coverLock = Mutex()
     private val saveLock = Mutex()
     private val coversTried = mutableSetOf<String>()
@@ -95,8 +105,14 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         override fun onEvents(player: Player, events: Player.Events) = sync(player)
 
         override fun onPlayerError(error: PlaybackException) {
-            val title = _state.value.currentTrack?.title ?: "трек"
-            showMessage("Не удалось воспроизвести «$title»")
+            val track = _state.value.currentTrack
+            val title = track?.title ?: "трек"
+            showMessage(
+                if (track != null && !canRead(track))
+                    "Нет доступа к файлу «$title». Добавь папку с музыкой заново (меню ⋮)."
+                else
+                    "Не играет «$title»: ${error.errorCodeName}"
+            )
         }
     }
 
@@ -112,6 +128,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             _state.update { it.copy(tracks = saved) }
             connect()
             findCovers()
+            copyOldTracks()
         }
         checkForUpdate()
     }
@@ -228,25 +245,116 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         _state.update { it.copy(update = null) }
     }
 
+    /** Треки, добавленные прежними версиями, переносим внутрь приложения. */
+    private suspend fun copyOldTracks() {
+        val old = _state.value.tracks.filterNot { files.isOwn(it.audioUrl) }
+        if (old.isEmpty()) return
+        var lost = 0
+        old.forEachIndexed { index, track ->
+            showMessage("Сохраняем треки в приложение: ${index + 1} из ${old.size}")
+            val copy = withContext(Dispatchers.IO) { files.copy(track.id, Uri.parse(track.audioUrl)) }
+            if (copy == null) {
+                lost++
+                return@forEachIndexed
+            }
+            if (_state.value.tracks.none { it.id == track.id }) {
+                files.delete(track.id)
+                return@forEachIndexed
+            }
+            updateTrack(track.id) { it.copy(audioUrl = copy) }
+            // Играющий трек не трогаем, чтобы не прерывать звук.
+            if (controller?.currentMediaItem?.mediaId != track.id) refreshInQueue(track.id)
+        }
+        showMessage(
+            if (lost == 0) "Все треки сохранены в приложении"
+            else "Не удалось сохранить: $lost. Эти файлы удалены или не хватает места."
+        )
+    }
+
     // --- Библиотека ---
+
+    private fun canRead(track: Track): Boolean = runCatching {
+        app.contentResolver.openInputStream(Uri.parse(track.audioUrl))?.use { true } == true
+    }.getOrDefault(false)
+
+    /**
+     * Убирает треки, файлы которых больше не открываются, чтобы повторное добавление их вернуло.
+     * Возвращает адреса и названия тех из них, что были в избранном.
+     */
+    private suspend fun dropUnreadable(): Set<String> {
+        val dead = withContext(Dispatchers.IO) { _state.value.tracks.filterNot(::canRead) }
+        if (dead.isEmpty()) return emptySet()
+        val ids = dead.map { it.id }.toSet()
+        controller?.clearMediaItems()
+        _state.update { state -> state.copy(tracks = state.tracks.filterNot { it.id in ids }) }
+        persist()
+        return dead.filter { it.isFavorite }.flatMap { listOf(it.id, it.title) }.toSet()
+    }
 
     fun importUris(uris: List<Uri>) {
         viewModelScope.launch {
+            // Заново выданный доступ действует сразу, поэтому проверяем после него.
+            uris.forEach {
+                runCatching {
+                    app.contentResolver.takePersistableUriPermission(it, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+            }
+            val favorites = dropUnreadable()
             val known = _state.value.tracks.map { it.id }.toSet()
             val imported = withContext(Dispatchers.IO) {
                 uris.distinct().filter { it.toString() !in known }.mapNotNull(::readTrack)
             }
-            if (imported.isEmpty()) {
-                showMessage("Эти файлы уже добавлены или не читаются")
-                return@launch
-            }
-            _state.update { it.copy(tracks = (it.tracks + imported).distinctBy(Track::id)) }
-            // Очередь уже играет: дописываем новые треки в конец.
-            controller?.takeIf { it.mediaItemCount > 0 }?.addMediaItems(imported.map(::toMediaItem))
-            persist()
-            findCovers()
+            addTracks(imported.map { it.copy(isFavorite = it.id in favorites || it.title in favorites) })
         }
     }
+
+    /** Добавляет всю музыку из папки вместе с лежащими рядом .lrc. */
+    fun importFolder(tree: Uri) {
+        runCatching {
+            app.contentResolver.takePersistableUriPermission(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        showMessage("Читаем папку…")
+        viewModelScope.launch {
+            val favorites = dropUnreadable()
+            val tracks = _state.value.tracks
+            val known = tracks.map { it.id }.toSet()
+            // Тот же файл, добавленный раньше по одному, имеет другой адрес.
+            fun key(track: Track) = Triple(track.title, track.artist, track.durationMs)
+            val knownSongs = tracks.map(::key).toSet()
+            var withLyrics = 0
+            val imported = withContext(Dispatchers.IO) {
+                folders.scan(tree).mapNotNull { found ->
+                    if (found.uri.toString() in known) return@mapNotNull null
+                    val track = readTrack(found.uri)?.takeIf { key(it) !in knownSongs }
+                        ?: return@mapNotNull null
+                    val lrc = found.lrc?.let(::readLrc)
+                    if (lrc != null) {
+                        lyricsCache.write(track.id, FoundLyrics(synced = lrc))
+                        withLyrics++
+                    }
+                    track.copy(isFavorite = track.id in favorites || track.title in favorites)
+                }
+            }
+            addTracks(imported)
+            if (imported.isNotEmpty()) {
+                showMessage("Добавлено: ${imported.size}, из них с .lrc: $withLyrics")
+            }
+        }
+    }
+
+    private fun addTracks(imported: List<Track>) {
+        if (imported.isEmpty()) return showMessage("Новой музыки не найдено")
+        _state.update { it.copy(tracks = (it.tracks + imported).distinctBy(Track::id)) }
+        // Очередь уже играет: дописываем новые треки в конец.
+        controller?.takeIf { it.mediaItemCount > 0 }?.addMediaItems(imported.map { it.toMediaItem() })
+        persist()
+        findCovers()
+    }
+
+    /** Текст .lrc файла или null, если в нём нет таймингов. */
+    private fun readLrc(uri: Uri): String? = runCatching {
+        app.contentResolver.openInputStream(uri)?.use { TextTools.decodeText(it.readBytes()) }
+    }.getOrNull()?.takeIf { TextTools.parseLrc(it).isNotEmpty() }
 
     private fun readTrack(uri: Uri): Track? {
         try {
@@ -273,12 +381,14 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 ?.let(TextTools::fixEncoding)
             val taggedTitle = tag(MediaMetadataRetriever.METADATA_KEY_TITLE)
             val cover = retriever.embeddedPicture?.let { artwork.save(id, it) }
+            showMessage("Копируем «${taggedTitle ?: guessedTitle}»")
+            val copy = files.copy(id, uri) ?: return null
             Track(
                 id = id,
                 title = taggedTitle ?: guessedTitle,
                 artist = tag(MediaMetadataRetriever.METADATA_KEY_ARTIST)
                     ?: guessedArtist ?: Track.UNKNOWN_ARTIST,
-                audioUrl = id,
+                audioUrl = copy,
                 album = tag(MediaMetadataRetriever.METADATA_KEY_ALBUM),
                 durationMs = tag(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L,
                 artworkUrl = cover?.url,
@@ -298,6 +408,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         _state.update { it.copy(tracks = it.tracks.filterNot { item -> item.id == track.id }) }
         viewModelScope.launch(Dispatchers.IO) {
             artwork.delete(track.id)
+            files.delete(track.id)
             lyricsCache.delete(track.id)
             runCatching {
                 app.contentResolver.releasePersistableUriPermission(
@@ -324,6 +435,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             saveLock.withLock {
                 val tracks = _state.value.tracks
                 withContext(Dispatchers.IO) { store.save(tracks) }
+                PlayerWidget.libraryChanged(app)
             }
         }
     }
@@ -389,6 +501,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             _state.update { it.copy(lyrics = LyricsState.NotFound) }
             return
         }
+        currentLyrics = null
         _state.update { it.copy(lyrics = LyricsState.Loading) }
         lyricsJob = viewModelScope.launch {
             val result = try {
@@ -396,12 +509,15 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                     if (force) null else lyricsCache.read(track.id)
                 }
                 when {
-                    cached != null -> cached.toState()
+                    cached != null -> show(cached)
                     !_state.value.onlineSearch -> LyricsState.Disabled
                     else -> {
                         val found = online.lyrics(track)
-                        withContext(Dispatchers.IO) { lyricsCache.write(track.id, found) }
-                        found.toState()
+                        // Пустой ответ не запоминаем: в следующий раз поищем снова.
+                        if (!found.isEmpty) {
+                            withContext(Dispatchers.IO) { lyricsCache.write(track.id, found) }
+                        }
+                        show(found)
                     }
                 }
             } catch (error: CancellationException) {
@@ -410,17 +526,81 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 LyricsState.Failed
             }
             _state.update { it.copy(lyrics = result) }
+            prefetchNext()
         }
+    }
+
+    /** Заранее ищет текст следующего трека, чтобы он появился сразу. */
+    private fun prefetchNext() {
+        val player = controller ?: return
+        if (!_state.value.onlineSearch || !player.hasNextMediaItem()) return
+        val id = player.getMediaItemAt(player.nextMediaItemIndex).mediaId
+        val track = _state.value.tracks.firstOrNull { it.id == id } ?: return
+        prefetchJob?.cancel()
+        prefetchJob = viewModelScope.launch {
+            try {
+                if (withContext(Dispatchers.IO) { lyricsCache.read(id) } != null) return@launch
+                val found = online.lyrics(track)
+                if (!found.isEmpty) withContext(Dispatchers.IO) { lyricsCache.write(id, found) }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                // Поищем ещё раз, когда трек заиграет.
+            }
+        }
+    }
+
+    private fun show(found: FoundLyrics): LyricsState {
+        currentLyrics = found
+        return found.toState()
     }
 
     private fun FoundLyrics.toState(): LyricsState {
         val lines = synced?.let(TextTools::parseLrc).orEmpty()
         val text = plain
+        val track = _state.value.currentTrack
+        val duration = track?.durationMs?.takeIf { it > 0 } ?: _state.value.durationMs
         return when {
-            lines.isNotEmpty() -> LyricsState.Synced(lines)
-            text != null -> LyricsState.Plain(text)
+            lines.isNotEmpty() -> LyricsState.Synced(
+                TextTools.shift(lines, offsetMs),
+                offsetMs,
+                if (otherVersion) "Тайминги от другой версии. Подвинь, если не совпадает." else null
+            )
+            text != null -> {
+                val estimated = TextTools.estimateLines(text, duration)
+                if (estimated.isEmpty()) LyricsState.Plain(text)
+                else LyricsState.Synced(
+                    TextTools.shift(estimated, offsetMs),
+                    offsetMs,
+                    "Тайминги подобраны автоматически и могут расходиться."
+                )
+            }
             instrumental -> LyricsState.Instrumental
             else -> LyricsState.NotFound
+        }
+    }
+
+    private fun saveLyrics(trackId: String, lyrics: FoundLyrics) {
+        if (_state.value.currentId == trackId) {
+            lyricsJob?.cancel()
+            currentLyrics = lyrics
+            _state.update { it.copy(lyrics = lyrics.toState()) }
+        }
+        viewModelScope.launch(Dispatchers.IO) { lyricsCache.write(trackId, lyrics) }
+    }
+
+    /** Плюс: строки появляются позже, минус: раньше. */
+    fun shiftLyrics(deltaMs: Long) {
+        val id = _state.value.currentId ?: return
+        val lyrics = currentLyrics ?: return
+        saveLyrics(id, lyrics.copy(offsetMs = lyrics.offsetMs + deltaMs))
+    }
+
+    fun importLrc(trackId: String, uri: Uri) {
+        viewModelScope.launch {
+            val lrc = withContext(Dispatchers.IO) { readLrc(uri) }
+                ?: return@launch showMessage("В этом файле нет таймингов LRC")
+            saveLyrics(trackId, FoundLyrics(synced = lrc))
         }
     }
 
@@ -436,20 +616,6 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     // --- Воспроизведение ---
 
-    private fun toMediaItem(track: Track): MediaItem =
-        MediaItem.Builder()
-            .setMediaId(track.id)
-            .setUri(Uri.parse(track.audioUrl))
-            .setMediaMetadata(
-                MediaMetadata.Builder()
-                    .setTitle(track.title)
-                    .setArtist(track.artist)
-                    .setAlbumTitle(track.album)
-                    .setArtworkUri(track.artworkUrl?.let(Uri::parse))
-                    .build()
-            )
-            .build()
-
     private fun indexInQueue(player: Player, id: String): Int? =
         (0 until player.mediaItemCount).firstOrNull { player.getMediaItemAt(it).mediaId == id }
 
@@ -458,7 +624,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         val player = controller ?: return
         val index = indexInQueue(player, id) ?: return
         val track = _state.value.tracks.firstOrNull { it.id == id } ?: return
-        player.replaceMediaItem(index, toMediaItem(track))
+        player.replaceMediaItem(index, track.toMediaItem())
     }
 
     fun play(track: Track) {
@@ -470,7 +636,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             val tracks = _state.value.tracks
             val start = tracks.indexOfFirst { it.id == track.id }
             if (start < 0) return
-            player.setMediaItems(tracks.map(::toMediaItem), start, 0L)
+            player.setMediaItems(tracks.map { it.toMediaItem() }, start, 0L)
         }
         player.prepare()
         player.play()

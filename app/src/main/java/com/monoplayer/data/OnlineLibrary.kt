@@ -3,6 +3,8 @@ package com.monoplayer.data
 import com.monoplayer.domain.TextTools
 import com.monoplayer.domain.Track
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -22,20 +24,24 @@ import kotlin.math.abs
 data class FoundLyrics(
     val synced: String? = null,
     val plain: String? = null,
-    val instrumental: Boolean = false
+    val instrumental: Boolean = false,
+    /** Сдвиг таймингов, подобранный пользователем. */
+    val offsetMs: Long = 0L,
+    /** Тайминги взяты от записи другой длины. */
+    val otherVersion: Boolean = false
 ) {
     val isEmpty get() = synced == null && plain == null && !instrumental
 }
 
 /**
- * Тексты: LRCLIB (lrclib.net). Обложки: MusicBrainz + Cover Art Archive.
+ * Тексты: LRCLIB (lrclib.net) и NetEase (music.163.com). Обложки: MusicBrainz + Cover Art Archive.
  * Оба сервиса бесплатны и не требуют ключей.
  * Сетевые сбои бросают IOException, "не найдено" возвращается как пустой результат.
  */
 class OnlineLibrary {
 
     private val client = OkHttpClient.Builder()
-        .callTimeout(20, TimeUnit.SECONDS)
+        .callTimeout(12, TimeUnit.SECONDS)
         .build()
 
     // MusicBrainz разрешает не более одного запроса в секунду.
@@ -53,47 +59,147 @@ class OnlineLibrary {
         }
     }
 
+    private class Candidate(
+        val artist: String,
+        val title: String,
+        val seconds: Double,
+        val lyrics: FoundLyrics
+    )
+
+    /**
+     * Ищет в LRCLIB и NetEase. Берёт только песню с тем же названием и исполнителем.
+     * IOException, если ничего не нашлось и при этом какой-то источник не ответил.
+     */
     suspend fun lyrics(track: Track): FoundLyrics = withContext(Dispatchers.IO) {
         val seconds = track.durationMs / 1000
         val (artist, title) = names(track)
-        fun fits(item: JSONObject) = seconds > 0 && abs(item.optDouble("duration") - seconds) <= 4
+        // Имена файлов бывают вида "Название - Исполнитель".
+        val variants = buildList {
+            add(artist to title)
+            if (!track.hasArtist && artist != null) add(title to artist)
+        }
+        var failure: IOException? = null
+        var fallback: FoundLyrics? = null
 
-        var plainOnly: FoundLyrics? = null
-        if (artist != null && seconds > 0) {
-            val exact = "https://lrclib.net/api/get".toHttpUrl().newBuilder()
-                .addQueryParameter("track_name", title)
-                .addQueryParameter("artist_name", artist)
-                .addQueryParameter("duration", seconds.toString())
-                .build()
-            get(exact)?.let { body ->
-                val found = toLyrics(JSONObject(String(body)), timingFits = true)
-                if (found.synced != null || found.instrumental) return@withContext found
-                // Есть только слова: поищем ещё вариант с таймингами.
-                if (!found.isEmpty) plainOnly = found
+        for ((who, song) in variants) {
+            fun gap(item: Candidate) = abs(item.seconds - seconds)
+            fun matching(items: List<Candidate>) = items.filter {
+                TextTools.sameTitle(it.title, song) &&
+                    if (who != null) TextTools.similar(it.artist, who) else seconds > 0 && gap(it) <= 2
+            }
+            fun timed(items: List<Candidate>) = items
+                .filter { it.lyrics.synced != null && seconds > 0 && gap(it) <= 4 }
+                .minByOrNull(::gap)
+
+            // Два запроса LRCLIB идут одновременно.
+            val lrclib = coroutineScope {
+                val byFields = async {
+                    attempt {
+                        if (who == null) emptyList()
+                        else lrclib("track_name" to song, "artist_name" to who)
+                    }
+                }
+                val byText = async { attempt { lrclib("q" to listOfNotNull(who, song).joinToString(" ")) } }
+                listOf(byFields.await(), byText.await())
+            }
+            lrclib.forEach { result -> result.exceptionOrNull()?.let { failure = it as IOException } }
+            val first = matching(lrclib.flatMap { it.getOrDefault(emptyList()) })
+            timed(first)?.let { return@withContext it.lyrics }
+
+            val netease = attempt { netease(who, song, seconds) }
+            netease.exceptionOrNull()?.let { failure = it as IOException }
+            val second = matching(netease.getOrDefault(emptyList()))
+            timed(second)?.let { return@withContext it.lyrics }
+
+            val all = first + second
+            // Тайминги другой версии годятся, только если длина отличается немного.
+            val near = all.filter { it.lyrics.synced != null && gap(it) <= 20 }.minByOrNull(::gap)
+            val plain = all.firstOrNull { it.lyrics.plain != null }
+            val instrumental = all.firstOrNull { it.lyrics.instrumental && gap(it) <= 4 }
+            val best = near?.lyrics?.copy(otherVersion = true)
+                ?: plain?.lyrics?.copy(synced = null)
+                ?: instrumental?.lyrics
+            if (best != null) {
+                fallback = best
+                break
             }
         }
 
-        fun search(vararg parameters: Pair<String, String>): List<JSONObject> {
-            val url = "https://lrclib.net/api/search".toHttpUrl().newBuilder().apply {
-                parameters.forEach { addQueryParameter(it.first, it.second) }
-            }.build()
-            val array = JSONArray(String(get(url) ?: return emptyList()))
-            return List(array.length()) { array.getJSONObject(it) }.filter {
-                TextTools.similar(it.optString("trackName"), title) &&
-                    if (artist != null) TextTools.similar(it.optString("artistName"), artist) else fits(it)
+        fallback ?: failure?.let { throw it } ?: FoundLyrics()
+    }
+
+    /** Один повтор при сетевом сбое. */
+    private suspend fun <T> attempt(block: () -> T): Result<T> {
+        repeat(2) { number ->
+            try {
+                return Result.success(block())
+            } catch (error: IOException) {
+                if (number == 1) return Result.failure(error)
+                delay(600)
+            } catch (_: JSONException) {
+                return Result.failure(IOException("Неожиданный ответ"))
             }
         }
+        error("unreachable")
+    }
 
-        var candidates =
-            if (artist != null) search("track_name" to title, "artist_name" to artist)
-            else search("q" to title)
-        if (candidates.isEmpty() && artist != null) candidates = search("q" to "$artist $title")
+    private fun lrclib(vararg parameters: Pair<String, String>): List<Candidate> {
+        val url = "https://lrclib.net/api/search".toHttpUrl().newBuilder().apply {
+            parameters.forEach { addQueryParameter(it.first, it.second) }
+        }.build()
+        val array = JSONArray(String(get(url) ?: return emptyList()))
+        return List(array.length()) { array.getJSONObject(it) }.map { item ->
+            val synced = item.text("syncedLyrics")
+            val plain = item.text("plainLyrics")
+                ?: synced?.let { lrc -> TextTools.parseLrc(lrc).joinToString("\n") { it.text } }
+            Candidate(
+                item.optString("artistName"),
+                item.optString("trackName"),
+                item.optDouble("duration", 0.0),
+                FoundLyrics(synced, plain, item.optBoolean("instrumental"))
+            )
+        }
+    }
 
-        val synced = candidates.firstOrNull { fits(it) && it.text("syncedLyrics") != null }
-        if (synced != null) return@withContext toLyrics(synced, timingFits = true)
-        plainOnly
-            ?: candidates.firstOrNull()?.let { toLyrics(it, timingFits = false) }
-            ?: FoundLyrics()
+    /** Второй источник таймингов. */
+    private fun netease(artist: String?, title: String, seconds: Long): List<Candidate> {
+        val url = "https://music.163.com/api/search/get".toHttpUrl().newBuilder()
+            .addQueryParameter("s", listOfNotNull(artist, title).joinToString(" "))
+            .addQueryParameter("type", "1")
+            .addQueryParameter("limit", "10")
+            .build()
+        val songs = JSONObject(String(get(url) ?: return emptyList()))
+            .optJSONObject("result")?.optJSONArray("songs") ?: return emptyList()
+
+        return List(songs.length()) { songs.getJSONObject(it) }
+            .filter { song ->
+                TextTools.sameTitle(song.optString("name"), title) &&
+                    (artist != null || abs(song.optLong("duration") / 1000 - seconds) <= 2)
+            }
+            .sortedBy { abs(it.optLong("duration") / 1000 - seconds) }
+            .take(3)
+            .mapNotNull { song ->
+                val artists = song.optJSONArray("artists") ?: return@mapNotNull null
+                val name = List(artists.length()) { artists.getJSONObject(it).optString("name") }
+                    .joinToString(" & ")
+                if (artist != null && !TextTools.similar(name, artist)) return@mapNotNull null
+                val lyricUrl = "https://music.163.com/api/song/lyric".toHttpUrl().newBuilder()
+                    .addQueryParameter("id", song.optLong("id").toString())
+                    .addQueryParameter("lv", "1")
+                    .build()
+                val lrc = JSONObject(String(get(lyricUrl) ?: return@mapNotNull null))
+                    .optJSONObject("lrc")?.optString("lyric").orEmpty()
+                val cleaned = TextTools.stripCredits(lrc)
+                val lines = TextTools.parseLrc(cleaned).filter { it.text.isNotBlank() }
+                val text = if (lines.isNotEmpty()) lines.joinToString("\n") { it.text }
+                else cleaned.trim().takeIf { it.isNotEmpty() && !it.startsWith("[") }
+                Candidate(
+                    name,
+                    song.optString("name"),
+                    song.optLong("duration") / 1000.0,
+                    FoundLyrics(synced = cleaned.takeIf { lines.size > 3 }, plain = text)
+                )
+            }
     }
 
     private fun names(track: Track) =
@@ -101,18 +207,6 @@ class OnlineLibrary {
 
     private fun JSONObject.text(key: String): String? =
         if (isNull(key)) null else optString(key).ifBlank { null }
-
-    private fun toLyrics(item: JSONObject, timingFits: Boolean): FoundLyrics {
-        val synced = item.text("syncedLyrics")
-        // Тайминги от записи другой длины разъехались бы, поэтому берём только слова.
-        val plain = item.text("plainLyrics")
-            ?: synced?.let { lrc -> TextTools.parseLrc(lrc).joinToString("\n") { it.text } }
-        return FoundLyrics(
-            synced = synced.takeIf { timingFits },
-            plain = plain,
-            instrumental = item.optBoolean("instrumental")
-        )
-    }
 
     /**
      * Пробует источники по очереди: если один недоступен в сети пользователя, сработает другой.
