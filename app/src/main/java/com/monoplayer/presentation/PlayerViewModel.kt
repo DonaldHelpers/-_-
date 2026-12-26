@@ -22,6 +22,7 @@ import com.monoplayer.data.FoundLyrics
 import com.monoplayer.data.LibraryStore
 import com.monoplayer.data.LyricsCache
 import com.monoplayer.data.OnlineLibrary
+import com.monoplayer.data.TrackFiles
 import com.monoplayer.data.Updater
 import com.monoplayer.domain.LyricLine
 import com.monoplayer.domain.TextTools
@@ -95,6 +96,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private var currentLyrics: FoundLyrics? = null
     private var prefetchJob: Job? = null
     private val folders = FolderScanner(application)
+    private val files = TrackFiles(application)
     private val coverLock = Mutex()
     private val saveLock = Mutex()
     private val coversTried = mutableSetOf<String>()
@@ -126,6 +128,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             _state.update { it.copy(tracks = saved) }
             connect()
             findCovers()
+            copyOldTracks()
         }
         checkForUpdate()
     }
@@ -242,6 +245,32 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         _state.update { it.copy(update = null) }
     }
 
+    /** Треки, добавленные прежними версиями, переносим внутрь приложения. */
+    private suspend fun copyOldTracks() {
+        val old = _state.value.tracks.filterNot { files.isOwn(it.audioUrl) }
+        if (old.isEmpty()) return
+        var lost = 0
+        old.forEachIndexed { index, track ->
+            showMessage("Сохраняем треки в приложение: ${index + 1} из ${old.size}")
+            val copy = withContext(Dispatchers.IO) { files.copy(track.id, Uri.parse(track.audioUrl)) }
+            if (copy == null) {
+                lost++
+                return@forEachIndexed
+            }
+            if (_state.value.tracks.none { it.id == track.id }) {
+                files.delete(track.id)
+                return@forEachIndexed
+            }
+            updateTrack(track.id) { it.copy(audioUrl = copy) }
+            // Играющий трек не трогаем, чтобы не прерывать звук.
+            if (controller?.currentMediaItem?.mediaId != track.id) refreshInQueue(track.id)
+        }
+        showMessage(
+            if (lost == 0) "Все треки сохранены в приложении"
+            else "Не удалось сохранить: $lost. Эти файлы удалены или не хватает места."
+        )
+    }
+
     // --- Библиотека ---
 
     private fun canRead(track: Track): Boolean = runCatching {
@@ -352,12 +381,14 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 ?.let(TextTools::fixEncoding)
             val taggedTitle = tag(MediaMetadataRetriever.METADATA_KEY_TITLE)
             val cover = retriever.embeddedPicture?.let { artwork.save(id, it) }
+            showMessage("Копируем «${taggedTitle ?: guessedTitle}»")
+            val copy = files.copy(id, uri) ?: return null
             Track(
                 id = id,
                 title = taggedTitle ?: guessedTitle,
                 artist = tag(MediaMetadataRetriever.METADATA_KEY_ARTIST)
                     ?: guessedArtist ?: Track.UNKNOWN_ARTIST,
-                audioUrl = id,
+                audioUrl = copy,
                 album = tag(MediaMetadataRetriever.METADATA_KEY_ALBUM),
                 durationMs = tag(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L,
                 artworkUrl = cover?.url,
@@ -377,6 +408,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         _state.update { it.copy(tracks = it.tracks.filterNot { item -> item.id == track.id }) }
         viewModelScope.launch(Dispatchers.IO) {
             artwork.delete(track.id)
+            files.delete(track.id)
             lyricsCache.delete(track.id)
             runCatching {
                 app.contentResolver.releasePersistableUriPermission(
