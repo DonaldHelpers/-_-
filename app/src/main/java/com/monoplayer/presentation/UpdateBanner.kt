@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -38,6 +39,7 @@ data class UpdateState(
 
 @Composable
 fun UpdateBanner(update: UpdateState?, onInstall: () -> Unit, onLater: () -> Unit) {
+    var showDetails by remember { mutableStateOf(false) }
     // Помним последнее значение, чтобы плашка не пустела во время исчезновения.
     var last by remember { mutableStateOf(update) }
     if (update != null) last = update
@@ -57,14 +59,12 @@ fun UpdateBanner(update: UpdateState?, onInstall: () -> Unit, onLater: () -> Uni
                 .padding(16.dp)
         ) {
             Text("Доступна новая версия", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-            if (shown.release.notes.isNotEmpty()) {
-                Text(
-                    shown.release.notes,
-                    style = MaterialTheme.typography.bodySmall,
-                    maxLines = 3,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
+            Text(
+                "Поиск по названию и исполнителю на русском и латинице · Эквалайзер · Плавная анимация обложки",
+                style = MaterialTheme.typography.bodySmall,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
             val progress = shown.progress
             if (progress != null) {
                 LinearProgressIndicator(
@@ -81,9 +81,21 @@ fun UpdateBanner(update: UpdateState?, onInstall: () -> Unit, onLater: () -> Uni
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Button(onClick = onInstall) { Text("Скачать и установить") }
+                    TextButton(onClick = { showDetails = true }) { Text("Подробнее") }
                     TextButton(onClick = onLater) { Text("Позже") }
                 }
             }
         }
+    }
+
+    if (showDetails) {
+        AlertDialog(
+            onDismissRequest = { showDetails = false },
+            title = { Text("Полный список изменений") },
+            text = { Text(last?.release?.notes.orEmpty(), style = MaterialTheme.typography.bodyMedium) },
+            confirmButton = {
+                TextButton(onClick = { showDetails = false }) { Text("Закрыть") }
+            }
+        )
     }
 }
