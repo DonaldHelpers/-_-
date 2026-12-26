@@ -170,10 +170,7 @@ fun NowPlaying(state: PlayerState, viewModel: PlayerViewModel, onClose: () -> Un
             if (lyrics) {
                 LyricsPage(state.lyrics, track.id, viewModel)
             } else {
-                Box {
-                    ArtworkPage(track, state, viewModel)
-                    ArtworkCountdown(state.lyrics, viewModel.position, Modifier.align(Alignment.Center))
-                }
+                ArtworkPage(track, state, viewModel)
             }
         }
 
@@ -420,40 +417,6 @@ private fun SyncedLyrics(lines: List<LyricLine>, trackId: String, viewModel: Pla
             TextTools.countdown(lines, positionMs),
             Modifier.align(Alignment.TopCenter)
         )
-    }
-}
-
-@Composable
-private fun ArtworkCountdown(lyrics: LyricsState, position: StateFlow<Long>, modifier: Modifier) {
-    val positionMs by position.collectAsStateWithLifecycle()
-    val lines = (lyrics as? LyricsState.Synced)?.lines
-    Countdown(lines?.let { TextTools.countdown(it, positionMs) }, modifier)
-}
-
-/** Отсчёт 3-2-1 перед первой строкой. */
-@Composable
-private fun Countdown(seconds: Int?, modifier: Modifier = Modifier) {
-    AnimatedContent(
-        targetState = seconds,
-        transitionSpec = {
-            (scaleIn(initialScale = 1.6f) + fadeIn()) togetherWith (scaleOut(targetScale = 0.5f) + fadeOut())
-        },
-        label = "countdown",
-        modifier = modifier
-    ) { value ->
-        if (value != null) {
-            Box(
-                Modifier.size(72.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    value.toString(),
-                    style = MaterialTheme.typography.displaySmall,
-                    fontWeight = FontWeight.Black,
-                    color = MaterialTheme.colorScheme.onPrimary
-                )
-            }
-        }
     }
 }
 
