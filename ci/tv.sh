@@ -14,17 +14,18 @@ TOKEN=$(adb shell run-as com.monoplayer.tv cat shared_prefs/tv.xml | grep 'name=
 adb forward tcp:18765 tcp:8765
 curl -s -X POST http://127.0.0.1:18765/pair -d "{\"token\":\"$TOKEN\",\"ip\":\"10.0.2.2\",\"port\":8766,\"name\":\"RMX3710\"}"
 sleep 6
-shot 2_songs
 key 20
+key 20
+shot 2_songs
 key 23
-sleep 8
+sleep 9
 shot 3_player
 key 22
-shot 4_player_right
-key 19
-shot 5_up
 key 22
-key 23
-sleep 3
-shot 6_tab
+shot 4_player_next
+adb shell input tap 588 144
+sleep 5
+shot 5_lyrics
+key 4
+shot 6_back
 adb logcat -d | grep -E "AndroidRuntime|FATAL|monoplayer" | tail -80 > shots/logcat.txt
