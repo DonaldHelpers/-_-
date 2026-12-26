@@ -79,6 +79,15 @@ class TextToolsTest {
     }
 
     @Test
+    fun searchesAcrossCyrillicAndLatinTransliterationAndArtist() {
+        assertTrue(TextTools.matchesSearch("Мияги", "Miyagi - Captain", "Miyagi"))
+        assertTrue(TextTools.matchesSearch("кино", "Kino - Gruppa krovi", "Kino"))
+        assertTrue(TextTools.matchesSearch("queen", "Under Pressure", "Queen"))
+        assertTrue(TextTools.matchesSearch("группа крови", "Gruppa krovi", "Кино"))
+        assertFalse(TextTools.matchesSearch("металлика", "Queen - Radio Ga Ga", "Queen"))
+    }
+
+    @Test
     fun comparesNames() {
         assertTrue(TextTools.similar("Ёлка", "елка"))
         assertTrue(TextTools.similar("Stay (feat. X)", "Stay"))
