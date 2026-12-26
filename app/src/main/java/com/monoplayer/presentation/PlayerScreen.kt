@@ -180,8 +180,12 @@ fun PlayerScreen(viewModel: PlayerViewModel = viewModel()) {
             ScanScreen(
                 onFound = { pairing ->
                     showScan = false
-                    if (!Cast.start(context, pairing)) {
-                        Toast.makeText(context, "Не удалось подключиться к ТВ", Toast.LENGTH_SHORT).show()
+                    Cast.start(context, pairing) { ok ->
+                        Toast.makeText(
+                            context,
+                            if (ok) "ТВ подключён" else "Не удалось подключиться к ТВ",
+                            Toast.LENGTH_SHORT
+                        ).show()
                     }
                 },
                 onClose = { showScan = false }

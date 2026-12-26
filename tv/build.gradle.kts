@@ -44,9 +44,8 @@ dependencies {
 
     implementation("androidx.media3:media3-exoplayer:1.11.1")
 
-    // ТВ принимает подключение телефона по WebSocket.
+    // ТВ принимает подключение телефона по HTTP.
     implementation("io.ktor:ktor-server-cio:3.1.3")
-    implementation("io.ktor:ktor-server-websockets:3.1.3")
 
     // QR-код для подключения.
     implementation("com.google.zxing:core:3.5.3")

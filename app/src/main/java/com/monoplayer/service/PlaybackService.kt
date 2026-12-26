@@ -59,7 +59,6 @@ class PlaybackService : MediaSessionService() {
         player.addListener(object : Player.Listener {
             override fun onEvents(player: Player, events: Player.Events) {
                 PlayerWidget.show(this@PlaybackService, player)
-                Cast.onPlayerEvents()
             }
         })
 
