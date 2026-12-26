@@ -25,7 +25,15 @@ adb shell am start -W -n $P/.MainActivity
 sleep 20; shot 1-library
 tap "Bohemian Rhapsody"; sleep 4; shot 2-mini
 adb shell input tap 350 2180; sleep 4; shot 3-player
-tap "Текст песни"; sleep 8; shot 4-lyrics
+adb shell uiautomator dump /sdcard/u.xml; adb pull /sdcard/u.xml u.xml
+c=$(python3 -c '
+import re
+for n in re.findall(r"<node [^>]*>",open("u.xml").read()):
+    if "text=\"Текст песни\"" in n:
+        x=list(map(int,re.search(r"bounds=\"\[(\d+),(\d+)\]\[(\d+),(\d+)\]",n).groups()));print(x[0],(x[1]+x[3])//2)
+')
+set -- $c
+adb shell input swipe $1 $2 $1 $2 5000 & sleep 2; shot 3b-press; wait; sleep 6; shot 4-lyrics
 tap "Показать обложку"
 adb shell cmd uimode night no; sleep 6; shot 5-light
 adb shell input keyevent KEYCODE_BACK; sleep 3; shot 6-library-light
