@@ -124,6 +124,7 @@ fun PlayerScreen(viewModel: PlayerViewModel = viewModel()) {
                 viewModel = viewModel,
                 onAdd = { picker.launch(arrayOf("audio/*")) },
                 onAddFolder = { folderPicker.launch(null) },
+                onEqualizer = { showEqualizer = true },
                 onPickCover = {
                     coverTarget = it
                     imagePicker.launch("image/*")
@@ -172,6 +173,7 @@ private fun Library(
     viewModel: PlayerViewModel,
     onAdd: () -> Unit,
     onAddFolder: () -> Unit,
+    onEqualizer: () -> Unit,
     onPickCover: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -217,7 +219,7 @@ private fun Library(
                         text = { Text("Эквалайзер") },
                         onClick = {
                             menu = false
-                            showEqualizer = true
+                            onEqualizer()
                         }
                     )
                     DropdownMenuItem(
