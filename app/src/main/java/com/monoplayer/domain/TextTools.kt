@@ -177,6 +177,62 @@ object TextTools {
             .replace(Regex("""[^\p{L}\p{N}]+"""), " ")
             .trim()
 
+
+    private val latinToCyrillic = mapOf(
+        "shch" to "щ", "yo" to "ё", "zh" to "ж", "kh" to "х", "ts" to "ц",
+        "ch" to "ч", "sh" to "ш", "yu" to "ю", "ya" to "я",
+        "a" to "а", "b" to "б", "c" to "к", "d" to "д", "e" to "е",
+        "f" to "ф", "g" to "г", "h" to "х", "i" to "и", "j" to "й",
+        "k" to "к", "l" to "л", "m" to "м", "n" to "н", "o" to "о",
+        "p" to "п", "q" to "к", "r" to "р", "s" to "с", "t" to "т",
+        "u" to "у", "v" to "в", "w" to "в", "x" to "кс", "y" to "ы", "z" to "з"
+    )
+    private val cyrillicToLatin = mapOf(
+        'а' to "a", 'б' to "b", 'в' to "v", 'г' to "g", 'д' to "d",
+        'е' to "e", 'ё' to "yo", 'ж' to "zh", 'з' to "z", 'и' to "i",
+        'й' to "y", 'к' to "k", 'л' to "l", 'м' to "m", 'н' to "n",
+        'о' to "o", 'п' to "p", 'р' to "r", 'с' to "s", 'т' to "t",
+        'у' to "u", 'ф' to "f", 'х' to "kh", 'ц' to "ts", 'ч' to "ch",
+        'ш' to "sh", 'щ' to "shch", 'ъ' to "", 'ы' to "y", 'ь' to "",
+        'э' to "e", 'ю' to "yu", 'я' to "ya"
+    )
+
+    private fun toLatin(value: String): String = buildString {
+        value.lowercase().forEach { char -> append(cyrillicToLatin[char] ?: char) }
+    }
+
+    private fun toCyrillic(value: String): String {
+        val source = value.lowercase()
+        val keys = latinToCyrillic.keys.sortedByDescending { it.length }
+        val result = StringBuilder()
+        var index = 0
+        while (index < source.length) {
+            val match = keys.firstOrNull { source.startsWith(it, index) }
+            if (match != null) {
+                result.append(latinToCyrillic.getValue(match))
+                index += match.length
+            } else {
+                result.append(source[index])
+                index++
+            }
+        }
+        return result.toString()
+    }
+
+    private fun searchVariants(value: String): Set<String> =
+        listOf(value, toLatin(value), toCyrillic(value))
+            .map(::normalize).filter(String::isNotBlank).toSet()
+
+    /** Search titles and artists across Cyrillic/Latin transliterations. */
+    fun matchesSearch(query: String, title: String, artist: String): Boolean {
+        val queryVariants = searchVariants(query)
+        if (queryVariants.isEmpty()) return true
+        val targetVariants = searchVariants("$title $artist")
+        return queryVariants.any { q ->
+            targetVariants.any { target -> target == q || target.contains(q) }
+        }
+    }
+
     /** Совпадают ли названия или имена с точностью до регистра, скобок и "feat.". */
     fun similar(first: String, second: String): Boolean {
         val a = normalize(first)
