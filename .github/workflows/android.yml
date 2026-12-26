@@ -98,3 +98,26 @@ jobs:
           cp app/build/outputs/apk/release/app-release.apk MonoPlayer.apk
           gh release create "v$VERSION_CODE" MonoPlayer.apk --target "$GITHUB_SHA" \
             --title "Mono Player $VERSION_CODE" --notes "$(git log -1 --pretty=%s)" --latest
+
+  # Тестовые APK для ТВ и телефона из ветки tv: предварительный релиз, автообновление его не берёт.
+  preview:
+    name: Publish test APKs
+    needs: build
+    if: github.ref == 'refs/heads/tv' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: MonoPlayer-debug
+          path: apk
+
+      - name: Publish prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete tv-test --yes --cleanup-tag || true
+          gh release create tv-test apk/*.apk --prerelease --target "$GITHUB_SHA" \
+            --title "Тест: ТВ и телефон" --notes "Тестовая сборка. Не для автообновления."
