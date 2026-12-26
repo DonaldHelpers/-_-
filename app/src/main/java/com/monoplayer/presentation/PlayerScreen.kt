@@ -61,6 +61,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -76,7 +77,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.monoplayer.domain.TextTools
 import com.monoplayer.domain.Track
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.StateFlow
 
 @Composable
@@ -84,6 +87,7 @@ fun PlayerScreen(viewModel: PlayerViewModel = viewModel()) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     var expanded by rememberSaveable { mutableStateOf(false) }
     var showEqualizer by rememberSaveable { mutableStateOf(false) }
+    var showSettings by rememberSaveable { mutableStateOf(false) }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) {
         if (it.isNotEmpty()) viewModel.importUris(it)
@@ -125,6 +129,7 @@ fun PlayerScreen(viewModel: PlayerViewModel = viewModel()) {
                 onAdd = { picker.launch(arrayOf("audio/*")) },
                 onAddFolder = { folderPicker.launch(null) },
                 onEqualizer = { showEqualizer = true },
+                onSettings = { showSettings = true },
                 onPickCover = {
                     coverTarget = it
                     imagePicker.launch("image/*")
@@ -152,6 +157,14 @@ fun PlayerScreen(viewModel: PlayerViewModel = viewModel()) {
             NowPlaying(state, viewModel, onClose = { expanded = false })
         }
 
+        if (showSettings) {
+            PlayerSettingsDialog(
+                onlineSearch = state.onlineSearch,
+                onOnlineSearchChange = viewModel::setOnlineSearch,
+                onEqualizer = { showSettings = false; showEqualizer = true },
+                onDismiss = { showSettings = false }
+            )
+        }
         if (showEqualizer) {
             EqualizerSettingsDialog(onDismiss = { showEqualizer = false })
         }
@@ -174,6 +187,7 @@ private fun Library(
     onAdd: () -> Unit,
     onAddFolder: () -> Unit,
     onEqualizer: () -> Unit,
+    onSettings: () -> Unit,
     onPickCover: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -181,10 +195,13 @@ private fun Library(
     var favoritesOnly by rememberSaveable { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
 
-    val visible = remember(state.tracks, query, favoritesOnly) {
-        state.tracks.filter {
-            (!favoritesOnly || it.isFavorite) &&
-                TextTools.matchesSearch(query, it.title, it.artist)
+    val visible by produceState(
+        initialValue = state.tracks,
+        state.tracks, query, favoritesOnly
+    ) {
+        value = withContext(Dispatchers.Default) {
+            val matches = TextTools.searchMatcher(query)
+            state.tracks.filter { (!favoritesOnly || it.isFavorite) && matches(it.title, it.artist) }
         }
     }
 
@@ -204,16 +221,15 @@ private fun Library(
                 IconButton(onClick = { menu = true }) { Icon(Icons.Rounded.MoreVert, "Настройки") }
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                     DropdownMenuItem(
+                        text = { Text("Настройки") },
+                        onClick = { menu = false; onSettings() }
+                    )
+                    DropdownMenuItem(
                         text = { Text("Добавить папку с музыкой") },
                         onClick = {
                             menu = false
                             onAddFolder()
                         }
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Тексты и обложки из сети") },
-                        trailingIcon = { Switch(checked = state.onlineSearch, onCheckedChange = null) },
-                        onClick = { viewModel.setOnlineSearch(!state.onlineSearch) }
                     )
                     DropdownMenuItem(
                         text = { Text("Эквалайзер") },
