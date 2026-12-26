@@ -34,7 +34,6 @@ import java.net.NetworkInterface
 import java.net.URLEncoder
 import java.security.SecureRandom
 import kotlin.math.abs
-import kotlin.time.Duration.Companion.seconds
 
 const val PROTOCOL = 1
 const val TV_PORT = 8765
@@ -85,10 +84,7 @@ class TvModel(context: Context) {
     fun start() {
         if (server != null) return
         server = embeddedServer(CIO, port = TV_PORT, host = "0.0.0.0") {
-            install(WebSockets) {
-                pingPeriod = 10.seconds
-                timeout = 30.seconds
-            }
+            install(WebSockets)
             routing {
                 webSocket("/ws") { link(this) }
             }
