@@ -74,6 +74,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.monoplayer.domain.TextTools
 import com.monoplayer.domain.Track
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
@@ -82,6 +83,7 @@ import kotlinx.coroutines.flow.StateFlow
 fun PlayerScreen(viewModel: PlayerViewModel = viewModel()) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     var expanded by rememberSaveable { mutableStateOf(false) }
+    var showEqualizer by rememberSaveable { mutableStateOf(false) }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) {
         if (it.isNotEmpty()) viewModel.importUris(it)
@@ -149,6 +151,10 @@ fun PlayerScreen(viewModel: PlayerViewModel = viewModel()) {
             NowPlaying(state, viewModel, onClose = { expanded = false })
         }
 
+        if (showEqualizer) {
+            EqualizerSettingsDialog(onDismiss = { showEqualizer = false })
+        }
+
         state.message?.let {
             Snackbar(
                 modifier = Modifier
@@ -176,7 +182,7 @@ private fun Library(
     val visible = remember(state.tracks, query, favoritesOnly) {
         state.tracks.filter {
             (!favoritesOnly || it.isFavorite) &&
-                (it.title.contains(query, ignoreCase = true) || it.artist.contains(query, ignoreCase = true))
+                TextTools.matchesSearch(query, it.title, it.artist)
         }
     }
 
@@ -206,6 +212,13 @@ private fun Library(
                         text = { Text("Тексты и обложки из сети") },
                         trailingIcon = { Switch(checked = state.onlineSearch, onCheckedChange = null) },
                         onClick = { viewModel.setOnlineSearch(!state.onlineSearch) }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Эквалайзер") },
+                        onClick = {
+                            menu = false
+                            showEqualizer = true
+                        }
                     )
                     DropdownMenuItem(
                         text = { Text("Проверить обновления") },
