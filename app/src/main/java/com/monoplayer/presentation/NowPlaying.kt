@@ -1,7 +1,5 @@
 package com.monoplayer.presentation
 
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.Spring
@@ -53,6 +51,7 @@ import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.RepeatOne
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -66,6 +65,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.withFrameNanos
+import com.monoplayer.domain.AudioLevels
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -108,12 +109,13 @@ import kotlinx.coroutines.flow.StateFlow
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun NowPlaying(state: PlayerState, viewModel: PlayerViewModel, onClose: () -> Unit) {
+fun NowPlaying(state: PlayerState, viewModel: PlayerViewModel, onClose: () -> Unit, onEqualizer: () -> Unit) {
     val track = state.currentTrack ?: return
     var showLyrics by rememberSaveable { mutableStateOf(false) }
 
     val background = MaterialTheme.colorScheme.background
     val backdrop = rememberGlassBackdrop()
+    val motion = rememberMotion(state.isPlaying)
 
     // Пока читаем текст, экран не гаснет.
     val view = LocalView.current
@@ -140,7 +142,17 @@ fun NowPlaying(state: PlayerState, viewModel: PlayerViewModel, onClose: () -> Un
                     contentScale = ContentScale.Crop,
                     colorFilter = ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) }),
                     alpha = 0.55f,
-                    modifier = Modifier.fillMaxSize().blur(7.dp)
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            // Медленно плывёт и чуть подпрыгивает на басу; запас по краям 18%.
+                            val zoom = 1.18f + 0.05f * motion.beat
+                            scaleX = zoom
+                            scaleY = zoom
+                            translationX = size.width * 0.05f * kotlin.math.sin(motion.time / 3.5f)
+                            translationY = size.height * 0.04f * kotlin.math.cos(motion.time / 5f)
+                        }
+                        .blur(7.dp)
                 )
             }
         }
@@ -162,8 +174,9 @@ fun NowPlaying(state: PlayerState, viewModel: PlayerViewModel, onClose: () -> Un
                 textAlign = TextAlign.Center,
                 modifier = Modifier.weight(1f)
             )
-            // Уравновешивает кнопку слева, чтобы заголовок был по центру.
-            Spacer(Modifier.size(40.dp))
+            GlassButton(backdrop, onEqualizer, Modifier.size(40.dp)) {
+                Icon(Icons.Rounded.Tune, "Эквалайзер", Modifier.size(20.dp))
+            }
         }
 
         Crossfade(showLyrics, Modifier.weight(1f).fillMaxWidth(), label = "page") { lyrics ->
@@ -269,15 +282,6 @@ private fun ArtworkPage(track: Track, state: PlayerState, viewModel: PlayerViewM
 
 @Composable
 private fun LyricsPage(lyrics: LyricsState, trackId: String, viewModel: PlayerViewModel) {
-    var lrcTarget by rememberSaveable { mutableStateOf<String?>(null) }
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-        val id = lrcTarget
-        if (uri != null && id != null) viewModel.importLrc(id, uri)
-    }
-    val pickLrc = {
-        lrcTarget = trackId
-        picker.launch("*/*")
-    }
     AnimatedContent(
         targetState = lyrics,
         // Сдвиг таймингов не должен перезапускать анимацию страницы.
@@ -296,27 +300,12 @@ private fun LyricsPage(lyrics: LyricsState, trackId: String, viewModel: PlayerVi
                     )
                 }
                 Box(Modifier.weight(1f)) { SyncedLyrics(current.lines, trackId, viewModel) }
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    TextButton(onClick = { viewModel.shiftLyrics(-500) }) { Text("Раньше") }
-                    Text(
-                        (if (current.offsetMs > 0) "+" else "") + "%.1f с".format(current.offsetMs / 1000f),
-                        style = MaterialTheme.typography.labelMedium
-                    )
-                    TextButton(onClick = { viewModel.shiftLyrics(500) }) { Text("Позже") }
-                    Spacer(Modifier.weight(1f))
-                    TextButton(onClick = pickLrc) { Text(".lrc") }
-                }
             }
-            is LyricsState.Plain -> Column(Modifier.fillMaxSize()) {
-                Text(
-                    current.text,
-                    style = MaterialTheme.typography.titleLarge,
-                    modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())
-                )
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    TextButton(onClick = pickLrc) { Text("Выбрать .lrc") }
-                }
-            }
+            is LyricsState.Plain -> Text(
+                current.text,
+                style = MaterialTheme.typography.titleLarge,
+                modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())
+            )
             else -> Column(
                 Modifier.fillMaxSize(),
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -339,9 +328,6 @@ private fun LyricsPage(lyrics: LyricsState, trackId: String, viewModel: PlayerVi
                 )
                 if (current == LyricsState.Failed || current == LyricsState.NotFound) {
                     TextButton(onClick = viewModel::retryLyrics) { Text("Повторить") }
-                }
-                if (current != LyricsState.Loading) {
-                    TextButton(onClick = pickLrc) { Text("Выбрать .lrc") }
                 }
             }
         }
@@ -545,4 +531,28 @@ private fun Controls(state: PlayerState, viewModel: PlayerViewModel, backdrop: G
 private fun formatTime(milliseconds: Long): String {
     val seconds = milliseconds.coerceAtLeast(0L) / 1000
     return "%d:%02d".format(seconds / 60, seconds % 60)
+}
+
+private class Motion {
+    var time by mutableFloatStateOf(0f)
+    var beat by mutableFloatStateOf(0f)
+}
+
+/** Время и удар баса для фона; на паузе всё замирает. */
+@Composable
+private fun rememberMotion(isPlaying: Boolean): Motion {
+    val motion = remember { Motion() }
+    LaunchedEffect(isPlaying) {
+        var previous = 0L
+        do {
+            withFrameNanos { now ->
+                if (previous != 0L && isPlaying) motion.time += (now - previous) / 1_000_000_000f
+                previous = now
+                val bass = if (isPlaying) AudioLevels.now(System.nanoTime())[0] else 0f
+                val target = bass * bass * bass
+                motion.beat += (target - motion.beat) * if (target > motion.beat) 0.35f else 0.08f
+            }
+        } while (isPlaying || motion.beat > 0.01f)
+    }
+    return motion
 }

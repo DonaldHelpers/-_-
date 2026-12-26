@@ -74,6 +74,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.monoplayer.domain.Search
 import com.monoplayer.domain.Track
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
@@ -105,6 +106,7 @@ fun PlayerScreen(viewModel: PlayerViewModel = viewModel()) {
     }
 
     val current = state.currentTrack
+    var equalizer by rememberSaveable { mutableStateOf(false) }
 
     Box(Modifier.fillMaxSize()) {
         val backdrop = rememberGlassBackdrop()
@@ -126,6 +128,7 @@ fun PlayerScreen(viewModel: PlayerViewModel = viewModel()) {
                     coverTarget = it
                     imagePicker.launch("image/*")
                 },
+                onEqualizer = { equalizer = true },
                 modifier = Modifier.fillMaxSize()
             )
         }
@@ -146,7 +149,16 @@ fun PlayerScreen(viewModel: PlayerViewModel = viewModel()) {
             exit = slideOutVertically(tween(280)) { it }
         ) {
             BackHandler { expanded = false }
-            NowPlaying(state, viewModel, onClose = { expanded = false })
+            NowPlaying(state, viewModel, onClose = { expanded = false }, onEqualizer = { equalizer = true })
+        }
+
+        AnimatedVisibility(
+            visible = equalizer,
+            enter = slideInVertically { it } + fadeIn(),
+            exit = slideOutVertically { it } + fadeOut()
+        ) {
+            BackHandler { equalizer = false }
+            EqualizerScreen(onClose = { equalizer = false })
         }
 
         state.message?.let {
@@ -167,6 +179,7 @@ private fun Library(
     onAdd: () -> Unit,
     onAddFolder: () -> Unit,
     onPickCover: (String) -> Unit,
+    onEqualizer: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     var query by rememberSaveable { mutableStateOf("") }
@@ -176,7 +189,7 @@ private fun Library(
     val visible = remember(state.tracks, query, favoritesOnly) {
         state.tracks.filter {
             (!favoritesOnly || it.isFavorite) &&
-                (it.title.contains(query, ignoreCase = true) || it.artist.contains(query, ignoreCase = true))
+                Search.matches(query, it.title, it.artist.takeIf { _ -> it.hasArtist })
         }
     }
 
@@ -200,6 +213,13 @@ private fun Library(
                         onClick = {
                             menu = false
                             onAddFolder()
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Эквалайзер") },
+                        onClick = {
+                            menu = false
+                            onEqualizer()
                         }
                     )
                     DropdownMenuItem(
@@ -235,7 +255,7 @@ private fun Library(
         TextField(
             value = query,
             onValueChange = { query = it },
-            placeholder = { Text("Поиск") },
+            placeholder = { Text("Название или исполнитель") },
             singleLine = true,
             leadingIcon = { Icon(Icons.Rounded.Search, null) },
             trailingIcon = if (query.isEmpty()) null else ({

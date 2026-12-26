@@ -7,10 +7,14 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -57,12 +61,29 @@ fun UpdateBanner(update: UpdateState?, onInstall: () -> Unit, onLater: () -> Uni
                 .padding(16.dp)
         ) {
             Text("Доступна новая версия", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-            if (shown.release.notes.isNotEmpty()) {
+            // Сверху в описании главное, после строки "---" всё подробно.
+            val summary = shown.release.notes.substringBefore("\n---").trim()
+            val details = shown.release.notes.substringAfter("\n---", "").trim()
+            var expanded by remember { mutableStateOf(false) }
+            if (summary.isNotEmpty()) {
                 Text(
-                    shown.release.notes,
+                    summary,
                     style = MaterialTheme.typography.bodySmall,
-                    maxLines = 3,
+                    maxLines = 4,
                     overflow = TextOverflow.Ellipsis
+                )
+            }
+            if (details.isNotEmpty()) {
+                TextButton(onClick = { expanded = true }, contentPadding = PaddingValues(0.dp)) {
+                    Text("Подробнее", fontWeight = FontWeight.Bold)
+                }
+            }
+            if (expanded) {
+                AlertDialog(
+                    onDismissRequest = { expanded = false },
+                    confirmButton = { TextButton(onClick = { expanded = false }) { Text("Понятно") } },
+                    title = { Text("Что нового") },
+                    text = { Text("$summary\n\n$details", Modifier.verticalScroll(rememberScrollState())) }
                 )
             }
             val progress = shown.progress

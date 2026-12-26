@@ -578,7 +578,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             lines.isNotEmpty() -> LyricsState.Synced(
                 TextTools.shift(lines, offsetMs),
                 offsetMs,
-                if (otherVersion) "Тайминги от другой версии. Подвинь, если не совпадает." else null
+                if (otherVersion) "Тайминги от другой версии и могут расходиться." else null
             )
             text != null -> {
                 val estimated = TextTools.estimateLines(text, duration)
@@ -591,30 +591,6 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             }
             instrumental -> LyricsState.Instrumental
             else -> LyricsState.NotFound
-        }
-    }
-
-    private fun saveLyrics(trackId: String, lyrics: FoundLyrics) {
-        if (_state.value.currentId == trackId) {
-            lyricsJob?.cancel()
-            currentLyrics = lyrics
-            _state.update { it.copy(lyrics = lyrics.toState()) }
-        }
-        viewModelScope.launch(Dispatchers.IO) { lyricsCache.write(trackId, lyrics) }
-    }
-
-    /** Плюс: строки появляются позже, минус: раньше. */
-    fun shiftLyrics(deltaMs: Long) {
-        val id = _state.value.currentId ?: return
-        val lyrics = currentLyrics ?: return
-        saveLyrics(id, lyrics.copy(offsetMs = lyrics.offsetMs + deltaMs))
-    }
-
-    fun importLrc(trackId: String, uri: Uri) {
-        viewModelScope.launch {
-            val lrc = withContext(Dispatchers.IO) { readLrc(uri) }
-                ?: return@launch showMessage("В этом файле нет таймингов LRC")
-            saveLyrics(trackId, FoundLyrics(synced = lrc))
         }
     }
 

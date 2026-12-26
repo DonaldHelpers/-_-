@@ -13,6 +13,7 @@ import androidx.media3.session.MediaSessionService
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import com.monoplayer.MainActivity
+import com.monoplayer.data.EqualizerStore
 import com.monoplayer.data.LibraryStore
 import com.monoplayer.data.toMediaItem
 import com.monoplayer.widget.PlayerWidget
@@ -32,7 +33,10 @@ class PlaybackService : MediaSessionService() {
         // Позволяет перематывать MP3 и AAC без таблицы позиций внутри файла.
         val extractors = DefaultExtractorsFactory().setConstantBitrateSeekingEnabled(true)
 
-        val player = ExoPlayer.Builder(this, DefaultMediaSourceFactory(this, extractors))
+        EqualizerStore.load(this)
+
+        val player = ExoPlayer.Builder(this, SoundRenderersFactory(this))
+            .setMediaSourceFactory(DefaultMediaSourceFactory(this, extractors))
             .setAudioAttributes(audioAttributes, true)
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_LOCAL)
