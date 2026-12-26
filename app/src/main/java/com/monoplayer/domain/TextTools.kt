@@ -18,8 +18,8 @@ object TextTools {
 
     /** Приводит теги к виду, по которому базы умеют искать. */
     fun searchNames(artist: String?, title: String): Pair<String?, String> {
-        var name = artist?.let { cleanTitle(fixEncoding(it)) }
-        var song = cleanTitle(fixEncoding(title))
+        var name = artist?.let { dropBrackets(cleanTitle(fixEncoding(it))) }
+        var song = dropBrackets(cleanTitle(fixEncoding(title)))
         if (name == null) {
             val (guessed, rest) = splitArtist(song)
             name = guessed
@@ -30,6 +30,17 @@ object TextTools {
             ?.firstOrNull { it.isNotBlank() }
         return name to song
     }
+
+    private val brackets = Regex("""\([^()]*\)|\[[^\[\]]*]|\{[^{}]*\}""")
+
+    fun hasBrackets(value: String): Boolean = brackets.containsMatchIn(value)
+
+    /** "Песня (без цензуры)" и "Песня (цензура)" ищутся одинаково: просто "Песня". */
+    private fun dropBrackets(value: String): String =
+        value.replace(brackets, " ")
+            .replace(Regex("""\s+"""), " ")
+            .trim()
+            .ifEmpty { value }
 
     private fun splitArtist(value: String): Pair<String?, String> {
         val parts = value.split(Regex("""\s+[-–—]\s*|\s*[-–—]\s+"""), limit = 2)

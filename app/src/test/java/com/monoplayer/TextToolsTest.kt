@@ -38,6 +38,8 @@ class TextToolsTest {
         assertEquals("Кино", TextTools.fixEncoding(broken))
         assertEquals("Beyoncé", TextTools.fixEncoding("Beyoncé"))
         assertEquals("Кино" to "Группа крови", TextTools.searchNames(null, "Кино - Группа крови (muzofond.fm)"))
+        assertEquals("Кино" to "Группа крови", TextTools.searchNames("Кино", "Группа крови (без цензуры)"))
+        assertEquals("Кино" to "Группа крови", TextTools.searchNames(null, "Кино - Группа крови [цензура]"))
         assertEquals("Queen" to "Under Pressure", TextTools.searchNames("Queen, David Bowie", "Under Pressure"))
     }
 

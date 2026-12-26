@@ -28,6 +28,7 @@ import com.monoplayer.domain.LyricLine
 import com.monoplayer.domain.TextTools
 import com.monoplayer.domain.Track
 import com.monoplayer.service.PlaybackService
+import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -126,11 +127,24 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 )
             }
             _state.update { it.copy(tracks = saved) }
+            forgetBracketLyrics(saved)
             connect()
             findCovers()
             copyOldTracks()
         }
         checkForUpdate()
+    }
+
+    /** Тексты, найденные раньше по названию со скобками, один раз ищем заново. */
+    private suspend fun forgetBracketLyrics(tracks: List<Track>) = withContext(Dispatchers.IO) {
+        val done = File(app.filesDir, "brackets-searched")
+        if (done.exists()) return@withContext
+        tracks.filter { TextTools.hasBrackets(it.title) || TextTools.hasBrackets(it.artist) }.forEach {
+            // Загруженный вручную .lrc (только тайминги, без обычного текста) не трогаем.
+            val cached = lyricsCache.read(it.id)
+            if (cached != null && (cached.synced == null || cached.plain != null)) lyricsCache.delete(it.id)
+        }
+        runCatching { done.createNewFile() }
     }
 
     private fun connect() {
