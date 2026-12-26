@@ -2,6 +2,7 @@ package com.monoplayer.service
 
 import android.app.PendingIntent
 import android.content.Intent
+import android.media.audiofx.Equalizer
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.Player
@@ -20,6 +21,7 @@ import com.monoplayer.widget.PlayerWidget
 class PlaybackService : MediaSessionService() {
 
     private var mediaSession: MediaSession? = null
+    private var equalizer: Equalizer? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -37,6 +39,12 @@ class PlaybackService : MediaSessionService() {
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_LOCAL)
             .build()
+
+        runCatching {
+            equalizer?.release()
+            equalizer = Equalizer(0, player.audioSessionId).apply { enabled = equalizerEnabled }
+            attachEqualizer(equalizer)
+        }
 
         // Нажатие на уведомление открывает приложение.
         val openApp = PendingIntent.getActivity(
@@ -75,6 +83,9 @@ class PlaybackService : MediaSessionService() {
             release()
         }
         mediaSession = null
+        runCatching { equalizer?.release() }
+        equalizer = null
+        attachEqualizer(null)
         running = false
         PlayerWidget.showIdle(this)
         super.onDestroy()
@@ -97,8 +108,36 @@ class PlaybackService : MediaSessionService() {
     }
 
     companion object {
+        private var equalizerEnabled = true
+        private var activeEqualizer: Equalizer? = null
+
         /** Жив ли сервис: тогда виджет показывает то, что играет. */
         var running = false
             private set
+
+        fun equalizerBandCount(): Int = runCatching { activeEqualizer?.numberOfBands?.toInt() ?: 0 }.getOrDefault(0)
+        fun equalizerBandRange(): IntRange = runCatching {
+            val range = activeEqualizer?.bandLevelRange ?: return@runCatching -1500..1500
+            range[0].toInt()..range[1].toInt()
+        }.getOrDefault(-1500..1500)
+        fun equalizerBandLevel(index: Int): Int = runCatching { activeEqualizer?.getBandLevel(index.toShort())?.toInt() ?: 0 }.getOrDefault(0)
+        fun equalizerFrequency(index: Int): String = runCatching {
+            val hz = (activeEqualizer?.getCenterFreq(index.toShort()) ?: 0) / 1000
+            if (hz >= 1000) "%.1f кГц".format(hz / 1000f) else "$hz Гц"
+        }.getOrDefault("")
+        fun setEqualizerBandLevel(index: Int, level: Int) {
+            runCatching { activeEqualizer?.setBandLevel(index.toShort(), level.coerceIn(-1500, 1500).toShort()) }
+        }
+        fun setEqualizerEnabled(enabled: Boolean) {
+            equalizerEnabled = enabled
+            runCatching { activeEqualizer?.enabled = enabled }
+        }
+        fun isEqualizerEnabled(): Boolean = runCatching { activeEqualizer?.enabled ?: equalizerEnabled }.getOrDefault(equalizerEnabled)
+        fun equalizerPresets(): List<String> = runCatching {
+            val effect = activeEqualizer ?: return@runCatching emptyList()
+            (0 until effect.numberOfPresets.toInt()).map { effect.getPresetName(it.toShort()) }
+        }.getOrDefault(emptyList())
+        fun useEqualizerPreset(index: Int) { runCatching { activeEqualizer?.usePreset(index.toShort()) } }
+        private fun attachEqualizer(effect: Equalizer?) { activeEqualizer = effect }
     }
 }
