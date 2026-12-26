@@ -223,15 +223,19 @@ object TextTools {
         listOf(value, toLatin(value), toCyrillic(value))
             .map(::normalize).filter(String::isNotBlank).toSet()
 
-    /** Search titles and artists across Cyrillic/Latin transliterations. */
-    fun matchesSearch(query: String, title: String, artist: String): Boolean {
+    /** Готовит запрос один раз, а не пересчитывает транслитерацию на каждый трек. */
+    fun searchMatcher(query: String): (String, String) -> Boolean {
         val queryVariants = searchVariants(query)
-        if (queryVariants.isEmpty()) return true
-        val targetVariants = searchVariants("$title $artist")
-        return queryVariants.any { q ->
-            targetVariants.any { target -> target == q || target.contains(q) }
+        if (queryVariants.isEmpty()) return { _, _ -> true }
+        return { title, artist ->
+            val targetVariants = searchVariants("$title $artist")
+            queryVariants.any { q -> targetVariants.any { target -> target == q || target.contains(q) } }
         }
     }
+
+    /** Search titles and artists across Cyrillic/Latin transliterations. */
+    fun matchesSearch(query: String, title: String, artist: String): Boolean =
+        searchMatcher(query)(title, artist)
 
     /** Совпадают ли названия или имена с точностью до регистра, скобок и "feat.". */
     fun similar(first: String, second: String): Boolean {
