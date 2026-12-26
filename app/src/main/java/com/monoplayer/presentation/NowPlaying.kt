@@ -78,8 +78,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.ColorFilter
-import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import coil3.compose.AsyncImage
@@ -145,7 +143,7 @@ fun NowPlaying(state: PlayerState, viewModel: PlayerViewModel, onClose: () -> Un
             // Не пропускаем нажатия к списку под плеером.
             .pointerInput(Unit) { detectTapGestures() }
     ) {
-    // Чёрно-белая размытая обложка: её и преломляет стекло.
+    // Цветная обложка мягко размыта на фоне, без чёрно-белого фильтра.
     Box(Modifier.matchParentSize().glassSource(backdrop).background(background)) {
         Crossfade(track.artworkUrl, animationSpec = tween(700), label = "background") { url ->
             if (url != null) {
@@ -153,7 +151,6 @@ fun NowPlaying(state: PlayerState, viewModel: PlayerViewModel, onClose: () -> Un
                     model = url,
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
-                    colorFilter = ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) }),
                     alpha = 0.55f,
                     modifier = Modifier
                         .fillMaxSize()
